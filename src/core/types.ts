@@ -58,7 +58,22 @@ export interface SuscripcionFlow {
   tarjeta_ultimos4: string | null
   proximo_cobro: string | null
   cancela_al_vencer: boolean
+  /** Cambio de plan con la suscripción vigente (0033): una bajada espera al próximo cobro. */
+  nivel_siguiente: Exclude<Nivel, 'medida'> | null
+  periodo_siguiente: 'mensual' | 'anual' | null
+  cambio_desde: string | null
 }
+
+/** Motivo de cancelación (0034, mismo check que bajas_flow.motivo). */
+export type MotivoBaja =
+  | 'precio'
+  | 'no_uso'
+  | 'faltan_funciones'
+  | 'dificil'
+  | 'otro_sistema'
+  | 'cierre'
+  | 'temporal'
+  | 'otro'
 
 export interface CobroFlow {
   id: string

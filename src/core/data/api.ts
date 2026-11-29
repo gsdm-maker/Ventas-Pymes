@@ -21,6 +21,7 @@ import type {
   NivelPlanConfig,
   SuscripcionFlow,
   CobroFlow,
+  MotivoBaja,
   PlanIaConfig,
   UsoPlan,
   Profile,
@@ -548,7 +549,10 @@ export async function usoPlan(): Promise<UsoPlan | null> {
 export async function miSuscripcion(empresaId: string): Promise<SuscripcionFlow | null> {
   const { data } = await supabase
     .from('suscripciones_flow')
-    .select('empresa_id, nivel, periodo, estado, tarjeta_marca, tarjeta_ultimos4, proximo_cobro, cancela_al_vencer')
+    .select(
+      'empresa_id, nivel, periodo, estado, tarjeta_marca, tarjeta_ultimos4, proximo_cobro, cancela_al_vencer, ' +
+        'nivel_siguiente, periodo_siguiente, cambio_desde'
+    )
     .eq('empresa_id', empresaId)
     .maybeSingle()
   return (data as SuscripcionFlow | null) ?? null
@@ -586,8 +590,86 @@ export async function contratarSuscripcion(nivel: string, periodo: string, empre
   return r.url
 }
 
-export async function cancelarSuscripcion(empresaId?: string): Promise<void> {
-  await llamarSuscripcion<{ ok: boolean }>({ accion: 'cancelar', empresa_id: empresaId })
+/** Cancela al fin del período pagado. El motivo es obligatorio (0034). */
+export async function cancelarSuscripcion(motivo: MotivoBaja, detalle: string, empresaId?: string): Promise<void> {
+  await llamarSuscripcion<{ ok: boolean }>({ accion: 'cancelar', motivo, detalle, empresa_id: empresaId })
+}
+
+/** Se queda con el descuento de retención en vez de cancelar (una vez por empresa). */
+export async function aceptarOfertaRetencion(motivo: MotivoBaja, detalle: string, empresaId?: string): Promise<void> {
+  await llamarSuscripcion<{ ok: boolean }>({ accion: 'aceptar_oferta', motivo, detalle, empresa_id: empresaId })
+}
+
+/** Vuelve a activar una suscripción con la cancelación programada, con el mismo plan u otro. */
+export async function reactivarSuscripcion(
+  nivel: string,
+  periodo: string,
+  empresaId?: string
+): Promise<{ tipo: 'mismo' | 'subida' | 'programado'; desde: string }> {
+  return await llamarSuscripcion({ accion: 'reactivar', nivel, periodo, empresa_id: empresaId })
+}
+
+/** Fecha en que la empresa aceptó la oferta de retención (null si nunca). */
+/** Conjuntos que se pueden descargar en CSV (exportar_datos, 0035). */
+export const CONJUNTOS_EXPORTACION = [
+  { id: 'productos', label: 'Productos' },
+  { id: 'variantes', label: 'Variantes y precios' },
+  { id: 'stock', label: 'Stock por ubicación' },
+  { id: 'ventas', label: 'Ventas' },
+  { id: 'ventas_detalle', label: 'Detalle de ventas' },
+  { id: 'movimientos', label: 'Movimientos de inventario' },
+  { id: 'devoluciones', label: 'Devoluciones' },
+  { id: 'proveedores', label: 'Proveedores' },
+  { id: 'ubicaciones', label: 'Locales y bodegas' },
+  { id: 'categorias', label: 'Categorías' }
+] as const
+export type ConjuntoExportacion = (typeof CONJUNTOS_EXPORTACION)[number]['id']
+
+const PAGINA_EXPORTACION = 5000
+
+/**
+ * Trae todas las filas de un conjunto, de a 5000. El admin de la empresa exporta la suya
+ * (vigente o hasta 30 días después del bloqueo); el admin general pasa `empresaId`, sin plazo.
+ */
+export async function exportarDatos(
+  conjunto: ConjuntoExportacion,
+  empresaId?: string
+): Promise<{ filas: Record<string, string | number | null>[]; error: string | null }> {
+  const filas: Record<string, string | number | null>[] = []
+  for (let pagina = 0; ; pagina++) {
+    const { data, error } = await supabase.rpc('exportar_datos', {
+      p_conjunto: conjunto,
+      p_pagina: pagina,
+      ...(empresaId ? { p_empresa: empresaId } : {})
+    })
+    if (error) return { filas: [], error: error.message }
+    const lote = (data as Record<string, string | number | null>[] | null) ?? []
+    filas.push(...lote)
+    if (lote.length < PAGINA_EXPORTACION) return { filas, error: null }
+  }
+}
+
+export async function ofertaRetencionUsada(empresaId: string): Promise<string | null> {
+  const { data } = await supabase
+    .from('bajas_flow')
+    .select('created_at')
+    .eq('empresa_id', empresaId)
+    .eq('resultado', 'acepto_oferta')
+    .maybeSingle()
+  return (data as { created_at: string } | null)?.created_at ?? null
+}
+
+/** Cambia el plan de la suscripción vigente: una subida rige al tiro, una bajada desde el próximo cobro. */
+export async function cambiarPlanSuscripcion(
+  nivel: string,
+  periodo: string,
+  empresaId?: string
+): Promise<{ tipo: 'subida' | 'programado'; desde: string }> {
+  return await llamarSuscripcion({ accion: 'cambiar', nivel, periodo, empresa_id: empresaId })
+}
+
+export async function anularCambioPlan(empresaId?: string): Promise<void> {
+  await llamarSuscripcion<{ ok: boolean }>({ accion: 'anular_cambio', empresa_id: empresaId })
 }
 
 export async function listarPlanesIa(): Promise<PlanIaConfig[]> {

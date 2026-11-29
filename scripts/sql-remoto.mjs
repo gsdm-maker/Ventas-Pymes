@@ -1,4 +1,4 @@
-// Ejecuta SQL en la base del VPS por SSH (psql como postgres). Sin Supabase.
+// Ejecuta SQL en la base del VPS por SSH (psql dentro del contenedor de Postgres). Sin Supabase.
 // Uso:
 //   node scripts/sql-remoto.mjs --ensayo supabase/pruebas/seguridad.sql
 //   node scripts/sql-remoto.mjs --ensayo supabase/migrations/0031_x.sql supabase/pruebas/seguridad.sql
@@ -15,6 +15,7 @@
 //   VPS_SSH_KEY     clave privada (por defecto ~/.ssh/id_ed25519_gsdm_qa)
 //   VPS_SUDO_PASS   clave sudo (si falta, la línea «pass» que sigue a «VPS:» en Datakeys.md)
 //   VPS_DB          base (por defecto misociopyme)
+//   VPS_DB_CONT     contenedor de Postgres (por defecto <base>-db)
 // Usuarios de las suites ({{USUARIO_TIENDA}} y {{USUARIO_ADMIN}}): los del fixture, o PRUEBAS_USUARIO_*.
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
@@ -57,7 +58,14 @@ const sql = archivos
 const b64 = (t) => Buffer.from(t, 'utf8').toString('base64').match(/.{1,76}/g).join('\n')
 
 const destino = ensayo ? `${base}_ensayo` : base
-const psql = (db, extra = '') => `runuser -u postgres -- psql -X -p 5433 -d ${db} ${extra}`
+const cont = process.env.VPS_DB_CONT ?? `${base}-db`
+if (!/^[a-z][a-z0-9_-]*$/.test(cont)) {
+  console.error('VPS_DB_CONT inválido')
+  process.exit(1)
+}
+// Los archivos quedan en el host y entran por la entrada estándar (-i). Sin archivo, nunca -i:
+// leería el resto de este guion, que bash también recibe por la entrada estándar.
+const psql = (db, extra = '', i = false) => `docker exec ${i ? '-i ' : ''}${cont} psql -U postgres -X -d ${db} ${extra}`
 let guion = `set -u
 W=$(mktemp -d); chmod 755 "$W"; trap 'rm -rf "$W"' EXIT
 base64 -d > "$W/q.sql" <<'FIN_Q'
@@ -73,13 +81,13 @@ FIN_F
 chmod 644 "$W/fixture.sql"
 ${psql('postgres', `-qc "drop database if exists ${destino}"`)} >/dev/null 2>&1
 ${psql('postgres', `-qc "create database ${destino} owner ${base}_owner"`)} >&2
-runuser -u postgres -- pg_dump -p 5433 -Fc ${base} > "$W/copia.dump" || echo "volcado falló" >&2
+docker exec ${cont} pg_dump -U postgres -Fc ${base} > "$W/copia.dump" || echo "volcado falló" >&2
 chmod 644 "$W/copia.dump"
-runuser -u postgres -- pg_restore -p 5433 -d ${destino} --no-owner --role=${base}_owner "$W/copia.dump" >/dev/null 2>&1 || true
-${psql(destino, '-q -v ON_ERROR_STOP=1 -f "$W/fixture.sql"')} >&2 || echo "fixture falló" >&2
+docker exec -i ${cont} pg_restore -U postgres -d ${destino} --no-owner --role=${base}_owner < "$W/copia.dump" >/dev/null 2>&1 || true
+${psql(destino, '-q -v ON_ERROR_STOP=1', true)} < "$W/fixture.sql" >&2 || echo "fixture falló" >&2
 `
 }
-guion += `${psql(destino, '-X -f "$W/q.sql"')} 2>&1
+guion += `${psql(destino, '', true)} < "$W/q.sql" 2>&1
 `
 if (ensayo) guion += `${psql('postgres', `-qc "drop database if exists ${destino}"`)} >/dev/null 2>&1\n`
 

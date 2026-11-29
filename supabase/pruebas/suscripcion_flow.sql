@@ -293,6 +293,145 @@ select pg_temp.probar('registrar un pago a mano sigue funcionando con suscripci�
   $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado');
       select public.registrar_pago_plan((select emp from zz_ctx), (select admin_id from zz_ctx), 'ZZ transferencia') $p$);
 
+-- ---------------- Cambio de plan en autoservicio (0033) ----------------
+-- Cambio pedido por el admin y ya programado en Flow para el cobro del 2030-02-01
+create function pg_temp.cambiar(p_nivel text, p_periodo text default 'mensual',
+                                p_desde timestamptz default '2030-02-01 12:00+00') returns jsonb language plpgsql as $$
+declare r jsonb;
+begin
+  r := public.flow_preparar_cambio((select emp from zz_ctx), (select admin_id from zz_ctx), p_nivel, p_periodo);
+  return public.flow_confirmar_cambio('sub_zz', p_nivel, p_periodo, r ->> 'flow_plan_id', p_desde);
+end $$;
+create function pg_temp.cobro_en(p_inv bigint, p_estado text, p_desde timestamptz, p_hasta timestamptz,
+                                 p_monto integer) returns jsonb language sql as $$
+  select public.flow_registrar_cobro('sub_zz', p_inv, p_monto, p_desde, p_hasta, p_estado, 1,
+                                     case when p_estado = 'fallido' then 'Tarjeta rechazada' end, 900000 + p_inv) $$;
+-- nivel · período · plan de Flow · siguiente de la suscripción
+create function pg_temp.sus() returns text language sql as $$
+  select concat_ws(',', nivel, periodo, flow_plan_id, coalesce(nivel_siguiente, '-'), coalesce(periodo_siguiente, '-'))
+    from public.suscripciones_flow where empresa_id = (select emp from zz_ctx) $$;
+
+select pg_temp.probar('preparar subida Socio Pro → Max: tipo, monto y plan de Flow', 'directo', 'OK subida,30000,msp-l-mensual-30000',
+  $q$ select concat_ws(',', r ->> 'tipo', r ->> 'monto', r ->> 'flow_plan_id')
+        from (select public.flow_preparar_cambio((select emp from zz_ctx), (select admin_id from zz_ctx), 'l', 'mensual') as r) x $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado') $p$);
+select pg_temp.probar('preparar bajada Socio Pro → Socio: queda programada', 'directo', 'OK programado,10000',
+  $q$ select concat_ws(',', r ->> 'tipo', r ->> 'monto')
+        from (select public.flow_preparar_cambio((select emp from zz_ctx), (select admin_id from zz_ctx), 's', 'mensual') as r) x $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado') $p$);
+select pg_temp.probar('Max mensual → Max anual: programado para el próximo cobro', 'directo', 'OK programado,330000',
+  $q$ select concat_ws(',', r ->> 'tipo', r ->> 'monto')
+        from (select public.flow_preparar_cambio((select emp from zz_ctx), (select admin_id from zz_ctx), 'l', 'anual') as r) x $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar('l'); select pg_temp.cobro(1, 'pagado', '2030-02-01 12:00+00', 30000) $p$);
+select pg_temp.probar('preparar no cambia nada todavía', 'directo', 'OK m,mensual,msp-m-mensual-20000,-,- · mensual · m · 2030-02-01 · activa · 1 · 1',
+  $q$ select pg_temp.sus() || ' · ' || pg_temp.foto() $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado');
+      select public.flow_preparar_cambio((select emp from zz_ctx), (select admin_id from zz_ctx), 'l', 'mensual') $p$);
+select pg_temp.probar('cambiar al mismo plan se rechaza', 'directo', 'ERROR P0001: Ya tienes ese plan.',
+  $q$ select public.flow_preparar_cambio((select emp from zz_ctx), (select admin_id from zz_ctx), 'm', 'mensual')::text $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado') $p$);
+select pg_temp.probar('cambiar a anual con Socio Pro se rechaza', 'directo', 'ERROR P0001: El plan anual es solo Socio Pro Max',
+  $q$ select public.flow_preparar_cambio((select emp from zz_ctx), (select admin_id from zz_ctx), 'm', 'anual')::text $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado') $p$);
+select pg_temp.probar('sin suscripción no hay cambio de plan', 'directo', 'ERROR P0001: Tu empresa no tiene una suscripción activa. Contrata un plan.',
+  $q$ select public.flow_preparar_cambio((select emp from zz_ctx), (select admin_id from zz_ctx), 'l', 'mensual')::text $q$,
+  $p$ select pg_temp.base() $p$);
+select pg_temp.probar('con el cobro rechazado no se cambia de plan', 'directo', 'ERROR P0001: El último cobro fue rechazado. Regulariza el pago antes de cambiar de plan.',
+  $q$ select public.flow_preparar_cambio((select emp from zz_ctx), (select admin_id from zz_ctx), 'l', 'mensual')::text $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'fallido') $p$);
+select pg_temp.probar('con la cancelación pedida no se cambia de plan', 'directo', 'ERROR P0001: Tu suscripción termina al vencer el período. Contrata de nuevo cuando termine.',
+  $q$ select public.flow_preparar_cambio((select emp from zz_ctx), (select admin_id from zz_ctx), 'l', 'mensual')::text $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado');
+      select public.flow_sincronizar_suscripcion('sub_zz', 'activa', null, true) $p$);
+select pg_temp.probar('el puesto tienda no cambia el plan', 'directo', 'ERROR P0001: Solo el administrador de la empresa puede cambiar el plan',
+  $q$ select public.flow_preparar_cambio((select emp from zz_ctx), (select tienda_id from zz_ctx), 'l', 'mensual')::text $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado') $p$);
+select pg_temp.probar('el admin de una empresa no cambia el plan de otra', 'directo', 'ERROR P0001: Solo el administrador de la empresa puede cambiar el plan',
+  $q$ select public.flow_preparar_cambio(pg_temp.otra(), (select admin_id from zz_ctx), 'l', 'mensual')::text $q$);
+select pg_temp.probar('con un cambio programado no se pide otro', 'directo', 'ERROR P0001: Ya tienes un cambio de plan programado para el próximo cobro.',
+  $q$ select public.flow_preparar_cambio((select emp from zz_ctx), (select admin_id from zz_ctx), 'l', 'mensual')::text $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado'); select pg_temp.cambiar('s') $p$);
+
+select pg_temp.probar('subida confirmada: el nivel nuevo rige al tiro, Flow cobra lo de antes hasta el próximo cobro', 'directo',
+  'OK m,mensual,msp-m-mensual-20000,l,mensual · mensual · l · 2030-02-01 · activa · 1 · 1',
+  $q$ select pg_temp.sus() || ' · ' || pg_temp.foto() $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado'); select pg_temp.cambiar('l') $p$);
+select pg_temp.probar('bajada confirmada: conserva el nivel pagado hasta el próximo cobro', 'directo',
+  'OK m,mensual,msp-m-mensual-20000,s,mensual · mensual · m · 2030-02-01 · activa · 1 · 1',
+  $q$ select pg_temp.sus() || ' · ' || pg_temp.foto() $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado'); select pg_temp.cambiar('s') $p$);
+select pg_temp.probar('el cobro del período nuevo aplica la bajada', 'directo',
+  'OK s,mensual,msp-s-mensual-10000,-,- · mensual · s · 2030-03-01 · activa · 2 · 2 · s,10000',
+  $q$ select pg_temp.sus() || ' · ' || pg_temp.foto() || ' · '
+             || (select nivel || ',' || monto from public.cobros_flow where flow_invoice_id = 2) $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado'); select pg_temp.cambiar('s');
+      select pg_temp.cobro_en(2, 'pagado', '2030-02-01 12:00+00', '2030-03-01 12:00+00', 10000) $p$);
+select pg_temp.probar('el cobro del período nuevo confirma la subida en la suscripción', 'directo',
+  'OK l,mensual,msp-l-mensual-30000,-,- · mensual · l · 2030-03-01 · activa · 2 · 2',
+  $q$ select pg_temp.sus() || ' · ' || pg_temp.foto() $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado'); select pg_temp.cambiar('l');
+      select pg_temp.cobro_en(2, 'pagado', '2030-02-01 12:00+00', '2030-03-01 12:00+00', 30000) $p$);
+select pg_temp.probar('un cobro anterior al cambio no lo aplica', 'directo',
+  'OK m,mensual,msp-m-mensual-20000,s,mensual · mensual · m · 2030-02-01 · activa · 1 · 1',
+  $q$ select pg_temp.sus() || ' · ' || pg_temp.foto() $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cambiar('s'); select pg_temp.cobro(1, 'pagado') $p$);
+select pg_temp.probar('un cobro rechazado del período nuevo no aplica la bajada', 'directo',
+  'OK m,mensual,msp-m-mensual-20000,s,mensual · mensual · m · 2030-02-01 · morosa · 1 · 2',
+  $q$ select pg_temp.sus() || ' · ' || pg_temp.foto() $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado'); select pg_temp.cambiar('s');
+      select pg_temp.cobro_en(2, 'fallido', '2030-02-01 12:00+00', '2030-03-01 12:00+00', 10000) $p$);
+select pg_temp.probar('de Max anual a Socio Pro mensual al renovar', 'directo',
+  'OK m,mensual,msp-m-mensual-20000,-,- · mensual · m · 2031-02-01 · activa · 2 · 2',
+  $q$ select pg_temp.sus() || ' · ' || pg_temp.foto() $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar('l', 'anual');
+      select pg_temp.cobro(1, 'pagado', '2031-01-01 12:00+00', 330000);
+      select pg_temp.cambiar('m', 'mensual', '2031-01-01 12:00+00');
+      select pg_temp.cobro_en(2, 'pagado', '2031-01-01 12:00+00', '2031-02-01 12:00+00', 20000) $p$);
+select pg_temp.probar('un plan de Flow que no corresponde al cambio se rechaza', 'directo', 'ERROR P0001: Identificador de plan inválido',
+  $q$ select public.flow_confirmar_cambio('sub_zz', 'l', 'mensual', 'msp-s-mensual-10000', '2030-02-01 12:00+00')::text $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado') $p$);
+
+select pg_temp.probar('anular una bajada programada', 'directo', 'OK m,mensual,msp-m-mensual-20000,-,- · mensual · m · 2030-02-01 · activa · 1 · 1',
+  $q$ select pg_temp.sus() || ' · ' || pg_temp.foto() $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado'); select pg_temp.cambiar('s');
+      select public.flow_anular_cambio((select emp from zz_ctx), (select admin_id from zz_ctx)) $p$);
+select pg_temp.probar('una subida ya aplicada no se anula', 'directo', 'ERROR P0001: La subida de plan ya está aplicada y no se puede anular.',
+  $q$ select public.flow_anular_cambio((select emp from zz_ctx), (select admin_id from zz_ctx))::text $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado'); select pg_temp.cambiar('l') $p$);
+select pg_temp.probar('sin cambio programado no hay nada que anular', 'directo', 'ERROR P0001: No hay un cambio de plan programado',
+  $q$ select public.flow_anular_cambio((select emp from zz_ctx), (select admin_id from zz_ctx))::text $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado') $p$);
+select pg_temp.probar('el puesto tienda no anula un cambio', 'directo', 'ERROR P0001: Solo el administrador de la empresa puede cambiar el plan',
+  $q$ select public.flow_anular_cambio((select emp from zz_ctx), (select tienda_id from zz_ctx))::text $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado'); select pg_temp.cambiar('s') $p$);
+
+select pg_temp.probar('subir y pedir la cancelación devuelve el nivel pagado', 'directo',
+  'OK m,mensual,msp-m-mensual-20000,-,- · mensual · m · 2030-02-01 · activa · 1 · 1',
+  $q$ select pg_temp.sus() || ' · ' || pg_temp.foto() $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado'); select pg_temp.cambiar('l');
+      select public.flow_sincronizar_suscripcion('sub_zz', 'activa', null, true) $p$);
+select pg_temp.probar('subir y que Flow la cancele devuelve el nivel pagado', 'directo',
+  'OK m,mensual,msp-m-mensual-20000,-,- · mensual · m · 2030-02-01 · cancelada · 1 · 1',
+  $q$ select pg_temp.sus() || ' · ' || pg_temp.foto() $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado'); select pg_temp.cambiar('l');
+      select public.flow_sincronizar_suscripcion('sub_zz', 'cancelada') $p$);
+select pg_temp.probar('sincronizar sin cancelar conserva el cambio programado', 'directo',
+  'OK m,mensual,msp-m-mensual-20000,s,mensual',
+  $q$ select pg_temp.sus() $q$,
+  $p$ select pg_temp.base(); select pg_temp.contratar(); select pg_temp.cobro(1, 'pagado'); select pg_temp.cambiar('s');
+      select public.flow_sincronizar_suscripcion('sub_zz', 'activa', '2030-02-01 12:00+00') $p$);
+
+select pg_temp.probar('el admin no llama a las funciones del cambio de plan', '{{USUARIO_ADMIN}}', 'OK f,f,f',
+  $q$ select concat_ws(',',
+        has_function_privilege('public.flow_preparar_cambio(uuid, uuid, text, text)', 'execute'),
+        has_function_privilege('public.flow_confirmar_cambio(text, text, text, text, timestamptz)', 'execute'),
+        has_function_privilege('public.flow_anular_cambio(uuid, uuid)', 'execute')) $q$);
+select pg_temp.probar('sin sesión (anon) no llama a las funciones del cambio de plan', 'directo', 'OK f,f,f',
+  $q$ select concat_ws(',',
+        has_function_privilege('anon', 'public.flow_preparar_cambio(uuid, uuid, text, text)', 'execute'),
+        has_function_privilege('anon', 'public.flow_confirmar_cambio(text, text, text, text, timestamptz)', 'execute'),
+        has_function_privilege('anon', 'public.flow_anular_cambio(uuid, uuid)', 'execute')) $q$);
+
 -- Resultado (aborta la transacción: nada queda guardado)
 do $$ begin
   raise exception 'RESULTADOS %', (select json_agg(json_build_object('caso', caso, 'esperado', esperado, 'obtenido', obtenido) order by n) from zz_resultados);

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, UserPlus, Sparkles, KeyRound, MapPin, Eraser } from 'lucide-react'
+import { ArrowLeft, UserPlus, Sparkles, KeyRound, MapPin, Eraser, Trash2 } from 'lucide-react'
 import type { Empresa, NivelPlanConfig, Profile, Ubicacion } from '@/core/types'
 import { AdminTabs } from '@/pages/admin/AdminTabs'
 import { Card, CardBody, CardHeader } from '@/components/ui/Card'
@@ -10,7 +10,8 @@ import { Field, Input, Select } from '@/components/ui/Input'
 import { Modal } from '@/components/ui/Modal'
 import { LoadingState, PageHeader } from '@/components/ui/Feedback'
 import { useToast } from '@/components/ui/Toast'
-import { estadoPlan, etiquetaPlan, resumenPlan, tonoPlan } from '@/core/auth/plan'
+import { CONSERVAR_MESES, estadoPlan, etiquetaPlan, plazosDatos, resumenPlan, tonoPlan } from '@/core/auth/plan'
+import { ExportarDatos } from '@/components/plan/ExportarDatos'
 import { RUBRO_LABEL } from '@/core/auth/capabilities'
 import { Medidor } from '@/components/plan/MedidoresPlan'
 import { PlanSuscripcion } from '@/pages/admin/PlanSuscripcion'
@@ -20,7 +21,18 @@ import { accesosPorUsuario, actualizarUbicacionesUsuario, listarNiveles } from '
 import { SelectorUbicaciones } from '@/components/usuarios/SelectorUbicaciones'
 import { asignadasActivas, resumenUbicaciones, sinUbicacionActiva } from '@/lib/ubicaciones'
 import { cn } from '@/lib/cn'
-import { adminUsers, detalleEmpresaAdmin, sembrarDemo, vaciarEmpresa } from '@/core/data/admin'
+import {
+  adminUsers,
+  detalleEmpresaAdmin,
+  empresasParaPurgar,
+  purgarEmpresa,
+  sembrarDemo,
+  vaciarEmpresa,
+  type EmpresaParaPurgar
+} from '@/core/data/admin'
+
+const fechaCorta = (d: Date | string) =>
+  new Date(d).toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' })
 
 export function AdminEmpresaDetalle() {
   const { id } = useParams()
@@ -38,6 +50,8 @@ export function AdminEmpresaDetalle() {
     texto: '',
     enviando: false
   })
+  const [purgar, setPurgar] = useState({ abierto: false, texto: '', enviando: false })
+  const [purga, setPurga] = useState<EmpresaParaPurgar | null>(null)
   const [editUbi, setEditUbi] = useState<{ usuario: Profile; valor: string[] | null } | null>(null)
   const [resultado, setResultado] = useState<{ email: string; clave: string } | null>(null)
   const [catalogo, setCatalogo] = useState<NivelPlanConfig[]>([])
@@ -54,6 +68,7 @@ export function AdminEmpresaDetalle() {
     setUsuarios(u)
     setUbicaciones(ub)
     setAccesos(await accesosPorUsuario(id))
+    setPurga((await empresasParaPurgar()).find((x) => x.empresa_id === id) ?? null)
     setCargando(false)
   }
 
@@ -123,6 +138,21 @@ export function AdminEmpresaDetalle() {
     void cargar()
   }
 
+  async function confirmarPurgar() {
+    if (!id) return
+    setPurgar((v) => ({ ...v, enviando: true }))
+    const { data, error } = await purgarEmpresa(id, purgar.texto.trim())
+    setPurgar((v) => ({ ...v, enviando: false }))
+    if (error) return toast(error, 'error')
+    setPurgar({ abierto: false, texto: '', enviando: false })
+    if (data?.usuarios_fallidos.length) {
+      toast(`Datos borrados, pero ${data.usuarios_fallidos.length} cuenta(s) no se pudieron eliminar: reintenta`, 'warning')
+    } else {
+      toast('Datos de la empresa borrados')
+    }
+    void cargar()
+  }
+
   async function resetClave(u: Profile) {
     const r = await invocar({ accion: 'reset_password', user_id: u.id })
     if (r) {
@@ -148,6 +178,9 @@ export function AdminEmpresaDetalle() {
 
   const topes = topesDe(empresa, catalogo)
   const estado = estadoPlan(empresa)
+  const plazos = plazosDatos(empresa, estado)
+  const puedeBorrar =
+    !!purga && !purga.purgada && estado.fase === 'bloqueado' && !!plazos && plazos.borrarDesde.getTime() <= Date.now()
   const usuariosLlenos = topes.usuarios !== null && usuariosActivos >= topes.usuarios
 
   return (
@@ -290,7 +323,77 @@ export function AdminEmpresaDetalle() {
             </div>
           </CardBody>
         </Card>
+
+        <Card className="lg:col-span-3">
+          <CardHeader
+            title="Datos de la empresa"
+            subtitle={
+              purga?.purgada
+                ? `Datos borrados el ${fechaCorta(purga.purgada)}`
+                : plazos && estado.fase === 'bloqueado'
+                  ? `Bloqueada: la empresa descarga hasta el ${fechaCorta(plazos.exportarHasta)} · se pueden borrar desde el ${fechaCorta(plazos.borrarDesde)}`
+                  : 'Descarga en CSV, sin plazo, para entregarlos o migrarlos'
+            }
+            action={
+              puedeBorrar ? (
+                <Button size="sm" variant="danger" onClick={() => setPurgar({ abierto: true, texto: '', enviando: false })}>
+                  <Trash2 size={14} /> Borrar datos
+                </Button>
+              ) : undefined
+            }
+          />
+          <CardBody>
+            {purga?.purgada ? (
+              <p className="text-sm text-fg-muted">
+                Quedan la empresa, su plan y sus cobros como respaldo contable. Productos, ventas, stock y usuarios ya no
+                existen.
+              </p>
+            ) : (
+              <ExportarDatos empresa={empresa} empresaId={empresa.id} compacto />
+            )}
+          </CardBody>
+        </Card>
       </div>
+
+      <Modal
+        open={purgar.abierto}
+        onClose={() => !purgar.enviando && setPurgar({ abierto: false, texto: '', enviando: false })}
+        size="sm"
+        title="Borrar los datos de la empresa"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={purgar.enviando}
+              onClick={() => setPurgar({ abierto: false, texto: '', enviando: false })}
+            >
+              Cancelar
+            </Button>
+            <Button
+              variant="danger"
+              disabled={purgar.enviando || purgar.texto.trim() !== empresa.nombre.trim()}
+              onClick={() => void confirmarPurgar()}
+            >
+              {purgar.enviando ? 'Borrando…' : 'Borrar para siempre'}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-sm text-fg-body">
+          <p>
+            <span className="font-medium text-fg">{empresa.nombre}</span> está bloqueada hace más de {CONSERVAR_MESES}{' '}
+            meses. Se borran <span className="font-medium text-fg">para siempre</span> sus productos, stock, ventas,
+            movimientos, locales y las {usuarios.length} cuenta(s) de usuario.
+          </p>
+          <p className="text-xs text-fg-muted">
+            Se conservan la empresa, su plan, los cobros y las suscripciones (respaldo contable). Si necesitas entregarle
+            los datos, descárgalos antes.
+          </p>
+          <Field label={`Escribe «${empresa.nombre}» para confirmar`}>
+            <Input value={purgar.texto} autoComplete="off" onChange={(e) => setPurgar((v) => ({ ...v, texto: e.target.value }))} />
+          </Field>
+        </div>
+      </Modal>
 
       <Modal
         open={vaciar.abierto}

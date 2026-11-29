@@ -2,13 +2,15 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useAuth, useCapabilities } from '@/core/auth/AuthProvider'
 import { AppShell } from '@/components/layout/AppShell'
-import { estadoPlan, planBloqueado, etiquetaPlan } from '@/core/auth/plan'
+import { estadoPlan, planBloqueado, etiquetaPlan, puedeExportar } from '@/core/auth/plan'
+import { ExportarDatos } from '@/components/plan/ExportarDatos'
 import type { Capability } from '@/core/auth/capabilities'
 import { Button } from '@/components/ui/Button'
 import { Loader2, ShieldAlert, Clock } from 'lucide-react'
 import { NAV } from '@/components/layout/nav'
 import { EmptyState } from '@/components/ui/Feedback'
 import { SuscripcionFlow } from '@/components/plan/SuscripcionFlow'
+import { adoptarPlanDeLaCuenta, olvidarPlanElegido, planElegido } from '@/core/auth/planElegido'
 
 function Pantalla({ children }: { children: ReactNode }) {
   return (
@@ -46,7 +48,9 @@ function PlanBloqueado() {
       </h1>
       <p className="mt-2 text-sm text-fg-muted">
         {esPrueba
-          ? 'Tu información sigue guardada. Contacta al administrador de la plataforma para activar un plan.'
+          ? profile?.role === 'admin'
+            ? 'Tu información sigue guardada. Elige un plan y págalo abajo para seguir usando el sistema.'
+            : 'Tu información sigue guardada. Pídele al administrador de tu empresa que active un plan.'
           : `El plan ${etiquetaPlan(empresa?.plan ?? 'mensual').toLowerCase()} venció${
               vence ? ` el ${vence.toLocaleDateString('es-CL')}` : ''
             } y terminaron los días de gracia. Tu información sigue guardada: al registrar el pago se reactiva al tiro.`}
@@ -55,6 +59,14 @@ function PlanBloqueado() {
         <div className="mt-5 text-left">
           <SuscripcionFlow />
         </div>
+      )}
+      {profile?.role === 'admin' && empresa && puedeExportar(empresa) && (
+        <details className="mt-5 rounded-xl border border-border px-4 py-3 text-left">
+          <summary className="cursor-pointer text-sm font-medium text-fg">Descargar mis datos (CSV)</summary>
+          <div className="mt-3">
+            <ExportarDatos empresa={empresa} compacto />
+          </div>
+        </details>
       )}
       <Button className="mt-5" variant="secondary" onClick={() => void cerrarSesion()}>
         Cerrar sesión
@@ -65,6 +77,8 @@ function PlanBloqueado() {
 
 export function AuthGuard() {
   const { listo, session, profile, empresa } = useAuth()
+  const { can } = useCapabilities()
+  const { pathname } = useLocation()
 
   if (!listo) {
     return (
@@ -78,6 +92,19 @@ export function AuthGuard() {
   if (profile?.must_change_password) return <Navigate to="/cambiar-clave" replace />
   if (profile && !profile.empresa_id && !profile.es_owner) return <SinEmpresa />
   if (planBloqueado(empresa, !!profile?.es_owner)) return <PlanBloqueado />
+
+  // Llegó desde un botón de plan de la landing: al entrar, directo a contratarlo.
+  // Solo el administrador de la empresa puede; a los demás se les olvida el plan.
+  // Se decide con el perfil ya cargado: al iniciar sesión la sesión llega antes que el perfil,
+  // y en ese instante se borraba el plan del propio admin.
+  // El plan también viene en la cuenta (registro): sirve aunque el correo se abra en otro equipo.
+  adoptarPlanDeLaCuenta(session.user.user_metadata)
+  if (planElegido() && profile) {
+    const puedeContratar =
+      profile.role === 'admin' && !profile.es_owner && empresa?.plan !== 'dueno' && can('modulos.configuracion')
+    if (!puedeContratar) olvidarPlanElegido()
+    else if (pathname !== '/configuracion') return <Navigate to="/configuracion?seccion=plan" replace />
+  }
 
   return <AppShell />
 }

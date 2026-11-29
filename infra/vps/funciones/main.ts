@@ -60,7 +60,8 @@ Object.defineProperty(Deno, 'serve', {
 const FUNCIONES: Record<string, () => Promise<unknown>> = {
   'admin-users': () => import('./fns/admin-users/index.ts'),
   asistente: () => import('./fns/asistente/index.ts'),
-  suscripcion: () => import('./fns/suscripcion/index.ts')
+  suscripcion: () => import('./fns/suscripcion/index.ts'),
+  registro: () => import('./fns/registro/index.ts')
 }
 
 for (const [nombre, cargar] of Object.entries(FUNCIONES)) {

@@ -22,6 +22,7 @@ import { cn } from '@/lib/cn'
 import { etiquetaNivel } from '@/lib/niveles'
 import { MedidoresPlan } from '@/components/plan/MedidoresPlan'
 import { SuscripcionFlow } from '@/components/plan/SuscripcionFlow'
+import { ExportarDatos } from '@/components/plan/ExportarDatos'
 import { hace } from '@/lib/format'
 import {
   actualizarEmpresa,
@@ -295,6 +296,15 @@ export function Configuracion() {
             </p>
           </CardBody>
         </Card>
+
+        {admin && empresa && (
+          <Card>
+            <CardHeader title="Tus datos" subtitle="Descárgalos cuando quieras, son tuyos" />
+            <CardBody>
+              <ExportarDatos empresa={empresa} />
+            </CardBody>
+          </Card>
+        )}
         </>)}
 
         {seccion === 'ubicaciones' && (

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Navigate } from 'react-router-dom'
+import { Link, Navigate } from 'react-router-dom'
 import { LogIn, Mail } from 'lucide-react'
 import { useAuth } from '@/core/auth/AuthProvider'
 import { supabaseConfigurado } from '@/core/supabase/client'
@@ -65,8 +65,7 @@ export function Login() {
           </p>
         </div>
         <p className="text-xs text-on-accent/70">
-          ¿No tienes cuenta? El administrador de la plataforma crea tu acceso y asigna el período
-          de prueba.
+          ¿No tienes cuenta? Prueba gratis 15 días, sin tarjeta.
         </p>
       </div>
 
@@ -133,6 +132,13 @@ export function Login() {
             <Mail size={14} />
             {recuperar ? 'Enviar instrucciones de recuperación' : 'Olvidé mi contraseña'}
           </button>
+
+          <p className="mt-8 text-center text-sm text-fg-muted">
+            ¿No tienes cuenta?{' '}
+            <Link to="/registro" className="font-medium text-accent hover:underline">
+              Prueba gratis 15 días
+            </Link>
+          </p>
         </div>
       </div>
     </div>

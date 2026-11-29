@@ -828,6 +828,35 @@ Deno.serve(async (req) => {
         return json({ ok: true })
       }
 
+      // ---------- Borrar los datos de una empresa bloqueada hace 12 meses o más (solo Owner) ----------
+      // La base valida plazo, nombre y que no sea la empresa del owner; aquí se borran las cuentas de Auth
+      // (eso borra sus perfiles). La fila de la empresa y sus cobros se conservan.
+      case 'purgar_empresa': {
+        if (!esAdminGeneral) return json({ error: 'No autorizado' }, 403)
+        const empresaId = String(payload.empresa_id || '')
+        const nombre = String(payload.nombre || '')
+        if (!empresaId) return json({ error: 'Falta la empresa' }, 400)
+        const { data, error } = await admin.rpc('purgar_empresa', {
+          p_empresa: empresaId,
+          p_actor: perfil.id,
+          p_nombre: nombre
+        })
+        if (error) return json({ error: error.message }, 400)
+        const r = data as { conteos: Record<string, number>; usuarios: string[] }
+        const fallidos: string[] = []
+        for (const uid of r.usuarios ?? []) {
+          const { error: e } = await admin.auth.admin.deleteUser(uid)
+          if (e) fallidos.push(uid)
+        }
+        await auditar(empresaId, { conteos: r.conteos, usuarios_fallidos: fallidos })
+        return json({
+          ok: true,
+          conteos: r.conteos,
+          usuarios_borrados: (r.usuarios?.length ?? 0) - fallidos.length,
+          usuarios_fallidos: fallidos
+        })
+      }
+
       default:
         return json({ error: 'Acción desconocida' }, 400)
     }

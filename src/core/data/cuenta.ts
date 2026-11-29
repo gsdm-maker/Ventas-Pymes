@@ -5,6 +5,36 @@ export async function enviarRecuperacionClave(email: string, redirigirA: string)
   await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), { redirectTo: redirigirA })
 }
 
+export type Rubro = 'retail' | 'restaurante' | 'mixto'
+
+export interface DatosRegistro {
+  negocio: string
+  rubro: Rubro
+  nombre: string
+  email: string
+  telefono: string
+  acepta: boolean
+  captcha: string
+  /** Nivel elegido en la landing (s, m, l); queda guardado en la cuenta */
+  plan: string | null
+}
+
+/** Prueba gratis desde la landing (función pública `registro`). Devuelve el error o null. */
+export async function registrarNegocio(datos: DatosRegistro): Promise<string | null> {
+  const { data, error } = await supabase.functions.invoke('registro', {
+    body: { ...datos, email: datos.email.trim().toLowerCase() }
+  })
+  if (!error) return null
+  // La función responde { error } con un mensaje para mostrar
+  try {
+    const cuerpo = await (error as { context?: Response }).context?.json()
+    if (cuerpo?.error) return String(cuerpo.error)
+  } catch {
+    /* sin cuerpo legible */
+  }
+  return (data as { error?: string } | null)?.error ?? 'No pudimos crear tu cuenta. Inténtalo más tarde.'
+}
+
 export async function haySesionDeRecuperacion(): Promise<boolean> {
   const { data } = await supabase.auth.getSession()
   return !!data.session
