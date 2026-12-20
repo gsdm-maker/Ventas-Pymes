@@ -10,7 +10,7 @@ React + Vite + TS + Tailwind v4 · Supabase (Auth, Postgres con RLS, Edge Functi
 | Typecheck | `npm run typecheck` |
 | Lint | `npm run lint` |
 | Pruebas SQL (se revierten solas) | `npm run test:seguridad`, `test:permisos`, `test:planes`, etc. |
-| Probar una migración antes de aplicarla | `node scripts/sql-remoto.mjs --antes supabase/migrations/00XX.sql supabase/pruebas/seguridad.sql` |
+| Probar una migración antes de aplicarla | `node scripts/sql-remoto.mjs --ensayo supabase/migrations/00XX.sql supabase/pruebas/seguridad.sql` (en una copia; sin `--ensayo` corre sobre la base real y aplica) |
 | E2E (pytest + Playwright) | `npm run test:e2e`, **solo si el usuario lo pide** |
 
 ## Mapa

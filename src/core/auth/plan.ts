@@ -89,6 +89,34 @@ export function planBloqueado(empresa: DatosPlan | null, esOwner: boolean): bool
   return estadoPlan(empresa).fase === 'bloqueado'
 }
 
+/** Días para descargar los datos después del bloqueo. Espejo de _exportacion_permitida (0035). */
+export const EXPORTAR_DIAS = 30
+/** Meses que se conservan los datos después del bloqueo. Espejo de purgar_empresa (0035). */
+export const CONSERVAR_MESES = 12
+
+export interface PlazosDatos {
+  /** Último momento para descargar los datos (bloqueo + 30 días) */
+  exportarHasta: Date
+  /** Desde cuándo se pueden borrar (bloqueo + 12 meses) */
+  borrarDesde: Date
+}
+
+/** Plazos de los datos según el bloqueo; null si la empresa no se bloquea (dueño o sin fecha). */
+export function plazosDatos(empresa: DatosPlan | null, estado = estadoPlan(empresa)): PlazosDatos | null {
+  if (!estado.bloqueo) return null
+  const borrarDesde = new Date(estado.bloqueo)
+  borrarDesde.setMonth(borrarDesde.getMonth() + CONSERVAR_MESES)
+  return { exportarHasta: new Date(estado.bloqueo.getTime() + EXPORTAR_DIAS * DIA), borrarDesde }
+}
+
+/** ¿Puede el admin de la empresa descargar sus datos? Vigente, o bloqueada hace menos de 30 días. */
+export function puedeExportar(empresa: DatosPlan | null, ahora = Date.now()): boolean {
+  const estado = estadoPlan(empresa, ahora)
+  if (estado.fase !== 'bloqueado') return true
+  const plazos = plazosDatos(empresa, estado)
+  return !!plazos && ahora < plazos.exportarHasta.getTime()
+}
+
 /** Frase corta del estado, para listas y avisos. */
 export function resumenPlan(empresa: DatosPlan, estado = estadoPlan(empresa)): string {
   const fecha = (d: Date | null) =>

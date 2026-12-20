@@ -57,7 +57,7 @@ select pg_temp.probar('hay tres niveles: Socio, Socio Pro, Socio Pro Max', '{{US
   $q$ select string_agg(nombre, ', ' order by orden) from public.niveles_plan $q$);
 select pg_temp.probar('nadie de la empresa edita los niveles', '{{USUARIO_ADMIN}}', 'ERROR 42501',
   $q$ with u as (update public.niveles_plan set max_productos = 99999 returning 1) select count(*)::text from u $q$);
-select pg_temp.probar('cupos del asistente: 8 · 40 · 150', 'directo', 'OK 8,40,150',
+select pg_temp.probar('cupos del asistente: 5 · 30 · 150', 'directo', 'OK 5,30,150',
   $q$ select string_agg(mensajes_dia_empresa::text, ',' order by orden) from public.planes_ia $q$);
 
 -- ---------------- Sin nivel (empresas anteriores): sin topes ----------------
@@ -66,7 +66,7 @@ select pg_temp.probar('empresa sin nivel crea productos sin tope', 'directo', 'O
   $p$ update public.empresas set nivel = null where id = (select emp from zz_ctx) $p$);
 
 -- ---------------- Aplicar nivel ----------------
-select pg_temp.probar('Socio en retail: con bodega, sin mesas ni cocina; asistente básico', 'directo', 'OK t,f,t,basico',
+select pg_temp.probar('Socio: solo tienda (sin bodega, mesas ni cocina); asistente básico', 'directo', 'OK f,f,t,basico',
   $q$ select concat_ws(',', 'bodega' = any(modulos), 'mesas' = any(modulos), 'pos' = any(modulos), plan_ia)
         from public.empresas where id = (select emp from zz_ctx) $q$,
   $p$ update public.empresas set tipo_negocio = 'retail' where id = (select emp from zz_ctx);
@@ -84,7 +84,7 @@ select pg_temp.probar('nivel inválido se rechaza', 'directo', 'ERROR P0001: Niv
   $q$ select public.aplicar_nivel((select emp from zz_ctx), 'xl')::text $q$);
 
 -- ---------------- Tope de productos ----------------
-select pg_temp.probar('Socio (200) con pocos productos crea uno más', 'directo', 'OK 1',
+select pg_temp.probar('Socio (150) con pocos productos crea uno más', 'directo', 'OK 1',
   $q$ select pg_temp.nuevo_producto('ZZ-S-OK') $q$,
   $p$ select public.aplicar_nivel((select emp from zz_ctx), 's') $p$);
 select pg_temp.probar('al llegar al tope no se crea otro producto', 'directo', 'ERROR P0001 [tope_plan:productos]',
@@ -116,12 +116,12 @@ select pg_temp.probar('Socio Pro Max no tiene tope de productos', 'directo', 'OK
   $p$ select public.aplicar_nivel((select emp from zz_ctx), 'l') $p$);
 
 -- ---------------- Tope de locales ----------------
-select pg_temp.probar('Socio (2 locales) con 2 o más no crea otro', 'directo', 'ERROR P0001 [tope_plan:ubicaciones]',
+select pg_temp.probar('Socio (1 local) con 1 o más no crea otro', 'directo', 'ERROR P0001 [tope_plan:ubicaciones]',
   $q$ with i as (insert into public.ubicaciones (empresa_id, nombre, tipo) values ((select emp from zz_ctx), 'ZZ Local', 'tienda') returning 1)
       select left(count(*)::text, 0) from i $q$,
   $p$ insert into public.ubicaciones (empresa_id, nombre, tipo)
         select (select emp from zz_ctx), 'ZZ Relleno ' || g, 'tienda'
-          from generate_series(1, greatest(0, 2 - pg_temp.activos('ubicaciones'))) g;
+          from generate_series(1, greatest(0, 1 - pg_temp.activos('ubicaciones'))) g;
       select public.aplicar_nivel((select emp from zz_ctx), 's') $p$);
 select pg_temp.probar('los locales que ya existen siguen activos', 'directo', 'OK true',
   $q$ select (pg_temp.activos('ubicaciones') >= 1)::text $q$,
@@ -264,7 +264,7 @@ select pg_temp.probar('admin de empresa no lee los topes de otra forma', '{{USUA
   $q$ select count(*)::text from public._topes_empresa(public.mi_empresa()) $q$);
 
 -- ---------------- Uso del plan (medidores) ----------------
-select pg_temp.probar('uso_plan: Socio, tope 200 y siguiente Socio Pro', '{{USUARIO_TIENDA}}', 'OK Socio,200,Socio Pro,false',
+select pg_temp.probar('uso_plan: Socio, tope 150 y siguiente Socio Pro', '{{USUARIO_TIENDA}}', 'OK Socio,150,Socio Pro,false',
   $q$ select concat_ws(',', u ->> 'nombre', u -> 'productos' ->> 'tope', u -> 'siguiente' ->> 'nombre', u ->> 'reportes_completos')
         from (select public.uso_plan() as u) x $q$,
   $p$ select public.aplicar_nivel((select emp from zz_ctx), 's') $p$);
@@ -290,9 +290,9 @@ begin
     (select count(*) from public.productos where empresa_id = v_emp),
     (select count(*) from public.stock where empresa_id = v_emp));
 end $$;
-select pg_temp.probar('demo con Socio: 2 locales, 13 productos y su stock', 'directo', 'OK 2 · 13 · 26',
+select pg_temp.probar('demo con Socio: 1 local, 13 productos y su stock', 'directo', 'OK 1 · 13 · 13',
   $q$ select pg_temp.demo_en('s') $q$);
-select pg_temp.probar('demo con Socio Pro: 4 locales', 'directo', 'OK 4 · 13 · 52',
+select pg_temp.probar('demo con Socio Pro: 3 locales', 'directo', 'OK 3 · 13 · 39',
   $q$ select pg_temp.demo_en('m') $q$);
 select pg_temp.probar('demo sin plan: 4 locales', 'directo', 'OK 4 · 13 · 52',
   $q$ select pg_temp.demo_en(null) $q$);

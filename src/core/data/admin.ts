@@ -49,6 +49,35 @@ export async function vaciarEmpresa(empresaId: string, confirmacion: string): Pr
 }
 
 
+export interface EmpresaParaPurgar {
+  empresa_id: string
+  nombre: string
+  plan: string
+  bloqueada_desde: string
+  exportar_hasta: string
+  borrar_desde: string
+  /** Fecha del borrado; null si los datos siguen guardados */
+  purgada: string | null
+}
+
+/** Empresas bloqueadas con sus plazos de exportación y borrado (solo el admin general). */
+export async function empresasParaPurgar(): Promise<EmpresaParaPurgar[]> {
+  const { data } = await supabase.rpc('empresas_para_purgar')
+  return (data as EmpresaParaPurgar[]) ?? []
+}
+
+/**
+ * Borra los datos de una empresa bloqueada hace 12 meses o más. Pasa por admin-users: la base
+ * borra el negocio y la función elimina las cuentas de Auth. `nombre` = confirmación escrita.
+ */
+export async function purgarEmpresa(empresaId: string, nombre: string) {
+  return adminUsers<{ conteos: Record<string, number>; usuarios_borrados: number; usuarios_fallidos: string[] }>({
+    accion: 'purgar_empresa',
+    empresa_id: empresaId,
+    nombre
+  })
+}
+
 export interface FilaAuditoria {
   id: string
   accion: string

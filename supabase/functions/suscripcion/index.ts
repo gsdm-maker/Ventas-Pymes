@@ -2,7 +2,11 @@
 // Mi Socio Pyme · Edge Function `suscripcion` (cobro automático con Flow, migración 0030)
 // Acciones (parámetro `accion`):
 //   POST  JSON  {accion:'contratar', nivel, periodo, empresa_id?}  → {url}  (admin de la empresa)
-//   POST  JSON  {accion:'cancelar', empresa_id?}                   → {ok}   (admin de la empresa)
+//   POST  JSON  {accion:'cancelar', motivo, detalle?, empresa_id?} → {ok}   (admin; motivo obligatorio, 0034)
+//   POST  JSON  {accion:'aceptar_oferta', motivo, detalle?, empresa_id?} → {ok}  (30 % por 2 cobros, una vez, 0034)
+//   POST  JSON  {accion:'reactivar', nivel, periodo, empresa_id?}  → {ok, tipo, desde}  (cancelación programada, 0034)
+//   POST  JSON  {accion:'cambiar', nivel, periodo, empresa_id?}    → {ok, tipo, desde}  (0033; subida al tiro, bajada al próximo cobro)
+//   POST  JSON  {accion:'anular_cambio', empresa_id?}              → {ok}   (solo una bajada programada)
 //   POST  form  ?accion=retorno  Flow devuelve al cliente tras registrar la tarjeta (sin sesión)
 //   POST  form  ?accion=cobro    Flow avisa un cobro del plan (sin sesión; el contenido NO se cree)
 //   POST        ?accion=sincronizar  tarea diaria (cabecera x-sync-secret) o administrador general
@@ -12,7 +16,8 @@
 //     y recién eso se registra con las funciones flow_* (solo service_role).
 //   - Los secretos viven solo en esta función. Nunca se registran claves, tokens ni tarjetas.
 // Secretos: FLOW_API_KEY, FLOW_SECRET_KEY, FLOW_API_URL (sandbox o producción), APP_URL,
-//           SYNC_SECRET, APP_URLS_EXTRA (opcional, orígenes extra para CORS, separados por coma).
+//           SYNC_SECRET, APP_URLS_EXTRA (opcional, orígenes extra para CORS, separados por coma),
+//           FUNCIONES_URL_PUBLICA (opcional, ver URL_FUNCION).
 // ============================================================
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.118.0'
 
@@ -24,8 +29,10 @@ const FLOW_API_URL = (Deno.env.get('FLOW_API_URL') ?? 'https://sandbox.flow.cl/a
 const APP_URL = (Deno.env.get('APP_URL') ?? '').replace(/\/$/, '')
 const SYNC_SECRET = Deno.env.get('SYNC_SECRET') ?? ''
 const ORIGENES = [APP_URL, ...(Deno.env.get('APP_URLS_EXTRA') ?? '').split(',').map((s) => s.trim().replace(/\/$/, ''))].filter(Boolean)
-// URL pública de esta función (la que Flow llama)
-const URL_FUNCION = `${SUPABASE_URL}/functions/v1/suscripcion`
+// URL pública de esta función (adonde Flow devuelve el navegador). FUNCIONES_URL_PUBLICA es
+// opcional: en QA es la dirección del túnel, porque SUPABASE_URL es interna del contenedor.
+const URL_PUBLICA = (Deno.env.get('FUNCIONES_URL_PUBLICA') ?? SUPABASE_URL).replace(/\/$/, '')
+const URL_FUNCION = `${URL_PUBLICA}/functions/v1/suscripcion`
 
 const NIVELES = ['s', 'm', 'l']
 const PERIODOS = ['mensual', 'anual']
@@ -103,6 +110,7 @@ async function evento(tipo: string, resultado: 'ok' | 'ignorado' | 'error', empr
 type Fila = {
   empresa_id: string; nivel: string; periodo: string; estado: string
   flow_customer_id: string | null; flow_subscription_id: string | null; flow_plan_id: string | null
+  nivel_siguiente: string | null
 }
 
 /** Precio vigente del catálogo para un nivel y período. */
@@ -168,6 +176,8 @@ async function sincronizar(subId: string): Promise<string> {
 /** Si el precio del catálogo cambió, mueve la suscripción al plan nuevo (rige para todas). */
 async function reconciliarPrecio(f: Fila) {
   if (!f.flow_subscription_id || !['activa', 'morosa'].includes(f.estado)) return
+  // Con un cambio de plan programado, Flow ya tiene el plan siguiente: no pisarlo
+  if (f.nivel_siguiente) return
   const p = await precioVigente(f.nivel, f.periodo)
   if (!p) return
   const deseado = `msp-${f.nivel}-${f.periodo}-${p.monto}`
@@ -181,7 +191,7 @@ async function reconciliarPrecio(f: Fila) {
 /** Recorre las suscripciones (todas, o solo las que tocan cobro pronto). */
 async function sincronizarVarias(soloPendientes: boolean): Promise<{ revisadas: number; errores: number }> {
   let q = admin.from('suscripciones_flow')
-    .select('empresa_id, nivel, periodo, estado, flow_customer_id, flow_subscription_id, flow_plan_id, proximo_cobro')
+    .select('empresa_id, nivel, periodo, estado, flow_customer_id, flow_subscription_id, flow_plan_id, proximo_cobro, nivel_siguiente')
     .in('estado', ['activa', 'morosa']).not('flow_subscription_id', 'is', null).limit(300)
   if (soloPendientes) {
     q = q.or(`estado.eq.morosa,proximo_cobro.is.null,proximo_cobro.lte.${new Date(Date.now() + 86400000).toISOString()}`)
@@ -244,6 +254,15 @@ async function contratar(req: Request, b: any): Promise<Response> {
   }
 }
 
+/** Deja constancia del motivo (la base valida quién, el motivo y si la oferta sigue disponible). */
+async function registrarBaja(a: { empresa: string; perfil: { id: string } }, b: any, resultado: 'acepto_oferta' | 'cancelo') {
+  const { data, error } = await admin.rpc('flow_registrar_baja', {
+    p_empresa: a.empresa, p_actor: a.perfil.id, p_motivo: b.motivo ?? null,
+    p_detalle: typeof b.detalle === 'string' ? b.detalle.slice(0, 500) : null, p_resultado: resultado
+  })
+  return { baja: data as { id: string; flow_subscription_id: string } | null, error: error?.message }
+}
+
 async function cancelar(req: Request, b: any): Promise<Response> {
   const a = await perfilAdmin(req, b.empresa_id)
   if ('error' in a) return json(req, { error: a.error }, a.status)
@@ -254,15 +273,162 @@ async function cancelar(req: Request, b: any): Promise<Response> {
     await admin.from('suscripciones_flow').update({ estado: 'cancelada', updated_at: new Date().toISOString() }).eq('empresa_id', a.empresa)
     return json(req, { ok: true })
   }
+  // 0034: el motivo es obligatorio; si Flow falla, la constancia se borra
+  const { baja, error } = await registrarBaja(a, b, 'cancelo')
+  if (error || !baja) return json(req, { error: error ?? 'No se pudo cancelar la suscripción' }, 400)
   try {
     // Al terminar el período pagado: el acceso se conserva hasta el vencimiento
     await flow('POST', '/subscription/cancel', { subscriptionId: f.flow_subscription_id, at_period_end: 1 })
     await sincronizar(f.flow_subscription_id)
-    await evento('cancelacion', 'ok', a.empresa, f.flow_subscription_id)
+    await evento('cancelacion', 'ok', a.empresa, f.flow_subscription_id, `Motivo: ${b.motivo}`)
     return json(req, { ok: true })
   } catch (e) {
+    await admin.from('bajas_flow').delete().eq('id', baja.id)
     await evento('cancelacion', 'error', a.empresa, f.flow_subscription_id, (e as Error).message)
     return json(req, { error: 'No se pudo cancelar la suscripción. Intenta de nuevo.' }, 502)
+  }
+}
+
+// Oferta para quedarse (0034): una vez por empresa, solo plan mensual
+const OFERTA_PORCENTAJE = 30
+const OFERTA_COBROS = 2
+
+/** Aplica el descuento a los próximos cobros en vez de cancelar. */
+async function aceptarOferta(req: Request, b: any): Promise<Response> {
+  const a = await perfilAdmin(req, b.empresa_id)
+  if ('error' in a) return json(req, { error: a.error }, a.status)
+  const { baja, error } = await registrarBaja(a, b, 'acepto_oferta')
+  if (error || !baja) return json(req, { error: error ?? 'No se pudo aplicar la oferta' }, 400)
+  const subId = baja.flow_subscription_id
+  try {
+    const cupon = await flow('POST', '/coupon/create', {
+      name: `Mi Socio Pyme ${OFERTA_PORCENTAJE} por ciento x ${OFERTA_COBROS} meses`,
+      percent_off: OFERTA_PORCENTAJE, duration: 1, times: OFERTA_COBROS
+    })
+    await flow('POST', '/subscription/addCoupon', { subscriptionId: subId, couponId: cupon.id })
+    await evento('retencion', 'ok', a.empresa, subId, `Cupón ${cupon.id} · motivo: ${b.motivo}`)
+    return json(req, { ok: true, porcentaje: OFERTA_PORCENTAJE, cobros: OFERTA_COBROS })
+  } catch (e) {
+    await admin.from('bajas_flow').delete().eq('id', baja.id)
+    await evento('retencion', 'error', a.empresa, subId, (e as Error).message)
+    return json(req, { error: 'No se pudo aplicar el descuento. Intenta de nuevo en unos minutos.' }, 502)
+  }
+}
+
+/**
+ * Reactivar una suscripción con la cancelación programada (0034). Flow no deshace una
+ * cancelación: se crea otra suscripción para el mismo cliente (la tarjeta ya está registrada)
+ * que parte el último día del período pagado, y la base pasa a seguir esa.
+ */
+async function reactivar(req: Request, b: any): Promise<Response> {
+  const a = await perfilAdmin(req, b.empresa_id)
+  if ('error' in a) return json(req, { error: a.error }, a.status)
+  if (!NIVELES.includes(b.nivel) || !PERIODOS.includes(b.periodo)) return json(req, { error: 'Plan o período inválido' }, 400)
+
+  const { data: prep, error } = await admin.rpc('flow_preparar_reactivacion', {
+    p_empresa: a.empresa, p_actor: a.perfil.id, p_nivel: b.nivel, p_periodo: b.periodo
+  })
+  if (error) return json(req, { error: error.message }, 400)
+
+  const anterior = prep.flow_subscription_id as string
+  let nueva: string | null = null
+  try {
+    await asegurarPlan(prep.flow_plan_id, `Mi Socio Pyme · ${prep.nivel_nombre} ${prep.periodo}`, prep.monto, prep.periodo)
+    const s = await flow('GET', '/subscription/get', { subscriptionId: anterior })
+    // Mismo día que usaría un cambio de plan (0033): el fin del período pagado, o hoy si ya pasó
+    const fin = String(s.period_end ?? '').slice(0, 10)
+    const hoy = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10)
+    const inicio = /^\d{4}-\d{2}-\d{2}$/.test(fin) && fin > hoy ? fin : hoy
+    const sub = await flow('POST', '/subscription/create', {
+      planId: prep.flow_plan_id, customerId: prep.flow_customer_id, subscription_start: inicio
+    })
+    nueva = sub.subscriptionId as string
+    const desde = fechaFlow(sub.next_invoice_date) ?? fechaFlow(inicio)
+    const { data: r, error: e2 } = await admin.rpc('flow_confirmar_reactivacion', {
+      p_empresa: a.empresa, p_anterior: anterior, p_nueva: nueva, p_nivel: prep.nivel,
+      p_periodo: prep.periodo, p_plan: prep.flow_plan_id, p_desde: desde
+    })
+    if (e2) throw new ErrorFlow(e2.message)
+    await evento('reactivacion', 'ok', a.empresa, nueva, `${r.tipo} · ${prep.flow_plan_id} desde ${inicio} (antes ${anterior})`)
+    return json(req, { ok: true, tipo: r.tipo, desde, nivel_nombre: prep.nivel_nombre, monto: prep.monto })
+  } catch (e) {
+    // La base no la registró: no dejar una suscripción huérfana que cobre
+    if (nueva) await flow('POST', '/subscription/cancel', { subscriptionId: nueva, at_period_end: 0 }).catch(() => {})
+    await evento('reactivacion', 'error', a.empresa, nueva ?? anterior, (e as Error).message)
+    return json(req, { error: 'No se pudo reactivar la suscripción. Intenta de nuevo en unos minutos.' }, 502)
+  }
+}
+
+/**
+ * Cambio de plan con la suscripción vigente (0033). Flow cobra el plan nuevo desde el próximo
+ * cobro; la base decide cuándo rige: una subida al tiro, una bajada con ese cobro pagado.
+ */
+async function cambiarPlan(req: Request, b: any): Promise<Response> {
+  const a = await perfilAdmin(req, b.empresa_id)
+  if ('error' in a) return json(req, { error: a.error }, a.status)
+  if (!NIVELES.includes(b.nivel) || !PERIODOS.includes(b.periodo)) return json(req, { error: 'Plan o período inválido' }, 400)
+
+  const { data: prep, error } = await admin.rpc('flow_preparar_cambio', {
+    p_empresa: a.empresa, p_actor: a.perfil.id, p_nivel: b.nivel, p_periodo: b.periodo
+  })
+  if (error) return json(req, { error: error.message }, 400)
+
+  const subId = prep.flow_subscription_id as string
+  let programado = false
+  try {
+    await asegurarPlan(prep.flow_plan_id, `Mi Socio Pyme · ${prep.nivel_nombre} ${prep.periodo}`, prep.monto, prep.periodo)
+    const s = await flow('GET', '/subscription/get', { subscriptionId: subId })
+    // Flow exige que la fecha caiga dentro del período actual: se usa su último día (period_end).
+    // Ese día Flow cobra el plan nuevo (descontando el día que queda del anterior) y el ciclo
+    // pasa a contarse desde esa fecha. next_invoice_date (un día después) lo rechaza.
+    const desde = fechaFlow(s.period_end)
+    if (!desde) throw new ErrorFlow('Flow no informó el fin del período')
+    await flow('POST', '/subscription/changePlan', {
+      subscriptionId: subId, newPlanId: prep.flow_plan_id, startDateOfNewPlan: String(s.period_end).slice(0, 10)
+    })
+    programado = true
+    const { data: r, error: e2 } = await admin.rpc('flow_confirmar_cambio', {
+      p_subscription: subId, p_nivel: prep.nivel, p_periodo: prep.periodo, p_plan: prep.flow_plan_id, p_desde: desde
+    })
+    if (e2) throw new ErrorFlow(e2.message)
+    await evento('cambio_plan', 'ok', a.empresa, subId, `${r.tipo} a ${prep.flow_plan_id} desde ${desde.slice(0, 10)}`)
+    return json(req, { ok: true, tipo: r.tipo, desde, nivel_nombre: prep.nivel_nombre, monto: prep.monto })
+  } catch (e) {
+    const msg = (e as Error).message
+    // Flow ya programó el cambio pero la base no lo registró: deshacerlo para no cobrar otro plan
+    if (programado) await flow('POST', '/subscription/changePlanCancel', { subscriptionId: subId }).catch(() => {})
+    await evento('cambio_plan', 'error', a.empresa, subId, msg)
+    if (/pending invoice/i.test(msg)) {
+      return json(req, { error: 'Hay un cobro de tu plan en proceso. Intenta cambiar de plan cuando se haya pagado.' }, 409)
+    }
+    return json(req, { error: 'No se pudo cambiar el plan. Intenta de nuevo en unos minutos.' }, 502)
+  }
+}
+
+/** Anula una bajada programada: Flow sigue cobrando el plan actual. */
+async function anularCambio(req: Request, b: any): Promise<Response> {
+  const a = await perfilAdmin(req, b.empresa_id)
+  if ('error' in a) return json(req, { error: a.error }, a.status)
+  const { data: f } = await admin.from('suscripciones_flow')
+    .select('flow_subscription_id, nivel_siguiente, periodo_siguiente, plan_siguiente, cambio_desde')
+    .eq('empresa_id', a.empresa).maybeSingle()
+  // La base valida quién y que sea una bajada; si Flow falla, se vuelve a dejar programado
+  const { error } = await admin.rpc('flow_anular_cambio', { p_empresa: a.empresa, p_actor: a.perfil.id })
+  if (error) return json(req, { error: error.message }, 400)
+  const subId = f!.flow_subscription_id as string
+  try {
+    await flow('POST', '/subscription/changePlanCancel', { subscriptionId: subId }).catch((e) => {
+      if (!/no plan change scheduled/i.test((e as Error).message)) throw e
+    })
+    await evento('cambio_plan', 'ok', a.empresa, subId, `Anulado el cambio a ${f!.plan_siguiente}`)
+    return json(req, { ok: true })
+  } catch (e) {
+    await admin.rpc('flow_confirmar_cambio', {
+      p_subscription: subId, p_nivel: f!.nivel_siguiente, p_periodo: f!.periodo_siguiente,
+      p_plan: f!.plan_siguiente, p_desde: f!.cambio_desde
+    })
+    await evento('cambio_plan', 'error', a.empresa, subId, (e as Error).message)
+    return json(req, { error: 'No se pudo anular el cambio. Intenta de nuevo.' }, 502)
   }
 }
 
@@ -344,5 +510,9 @@ Deno.serve(async (req) => {
   try { b = await req.json() } catch { return json(req, { error: 'Solicitud inválida' }, 400) }
   if (b.accion === 'contratar') return await contratar(req, b)
   if (b.accion === 'cancelar') return await cancelar(req, b)
+  if (b.accion === 'cambiar') return await cambiarPlan(req, b)
+  if (b.accion === 'anular_cambio') return await anularCambio(req, b)
+  if (b.accion === 'aceptar_oferta') return await aceptarOferta(req, b)
+  if (b.accion === 'reactivar') return await reactivar(req, b)
   return json(req, { error: 'Acción desconocida' }, 400)
 })

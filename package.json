@@ -22,6 +22,7 @@
     "test:permisos": "node scripts/sql-remoto.mjs --ensayo supabase/pruebas/modulos_permisos.sql",
     "test:ubicaciones": "node scripts/sql-remoto.mjs --ensayo supabase/pruebas/ubicaciones.sql",
     "test:planes": "node scripts/sql-remoto.mjs --ensayo supabase/pruebas/planes.sql",
+    "test:autoregistro": "node scripts/sql-remoto.mjs --ensayo supabase/pruebas/autoregistro.sql",
     "test:niveles": "node scripts/sql-remoto.mjs --ensayo supabase/pruebas/niveles.sql",
     "test:presentaciones": "node scripts/sql-remoto.mjs --ensayo supabase/pruebas/presentaciones.sql",
     "test:suscripcion": "node scripts/sql-remoto.mjs --ensayo supabase/pruebas/suscripcion_flow.sql",

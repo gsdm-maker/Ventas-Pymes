@@ -1,23 +1,25 @@
-Actualizado: 2026-11-24
+Actualizado: 2026-11-29
 
 ## Último realizado
-- Esta rama es la versión oficial. Se fusionó `origin/main` (63 commits del DBA, renombres a `db/` y `VITE_PG_*`) con `-s ours`: el contenido es el nuestro y el push avanza sin `--force`. Variables del frontend renombradas a `VITE_PG_URL` y `VITE_PG_KEY` (ya existen en Netlify). CSP de `netlify.toml` con las APIs propias, sin Supabase.
-- QA repuesto (GoTrue, PostgREST, storage, funciones). E2E contra QA: 34 OK; venta offline con escritura OK (VTA-261124-00005, sincronizada y anulada, par salida/entrada en movimientos); subida de foto OK (bucket `productos`, RLS por empresa).
-- Funciones recreadas con el script del repo: contenedor `misociopyme-fn` (usuario 1993, 128 MB, solo lectura). Secretos en `funciones.secretos`: Flow (sandbox), OpenAI, `AI_MODEL`, `SYNC_SECRET`. Respaldo previo: `/srv/misociopyme/respaldos/*_pre0030.dump`.
-- Migraciones 0030 y 0031 ya aplicadas en `misociopyme`; suites de suscripción (61), auditoría (7) y seguridad ensayadas en copia sin diferencias.
+- **Exportación y conservación (0035, aplicada en QA)**: el admin descarga sus datos en CSV (10 conjuntos) mientras esté vigente y hasta 30 días después del bloqueo; se guardan 12 meses y luego el admin general puede borrarlos. El admin general exporta sin plazo.
+- Frontend: `ExportarDatos` en Configuración → Plan y suscripción («Tus datos»), en la pantalla de bloqueo (desplegable) y en la consola (tarjeta «Datos de la empresa» con «Borrar datos» cuando corresponde). `CancelarSuscripcion` avisa los plazos.
+- admin-users con acción `purgar_empresa` (borra cuentas de Auth), desplegada en el contenedor de QA.
+- Antes: retención y reactivación (0034) probadas por el usuario en localhost.
+- Pruebas en ensayo: exportación 27/27, seguridad sin fallos reales. Typecheck y lint OK.
 
 ## En curso / a medias
-- Push pendiente (10 commits adelante de `origin/main`, 0 atrás). Sin push hasta el OK del dueño.
+- Nada. El usuario probó la descarga de CSV en localhost:5173 y quedó bien. «Borrar datos» no se ha probado desde la pantalla porque ninguna empresa de QA lleva 12 meses bloqueada; está cubierto por pruebas SQL.
 
 ## Siguiente paso
-- Producción apunta hoy a la API de QA: `VITE_PG_URL` de Netlify es `api-prueba…` (sin clientes: decisión A, temporal). `api-prd.misociopyme.cl` solo tiene PostgREST (sin login, fotos ni funciones) y no hay acceso a ese servidor.
-- Antes del push: quitar `http://localhost:5173` de `APP_URLS_EXTRA`; conseguir claves de Flow de producción y actualizar los `urlCallback` de los planes; decidir si la clave de OpenAI de LUMIX se comparte.
-- Avisar al DBA: contenedor renombrado `misociopyme-fn` y endurecido; la versión oficial es la nuestra. Servidor definitivo (VPS en Sudamérica) y alternativa de fotos siguen pendientes.
+- Aviso al DBA (`docs/AVISO_DBA_2026-11-29.md`, ya incluye 0033, 0034, 0035, suscripcion y admin-users) → producción → push app y landing.
+- Escribir en los términos del servicio la retención (30 días para descargar, 12 meses guardados).
+- Definir `AVISO_REGISTRO_EMAIL`.
 
 ## Ojo
-- Latencia ~230 ms Chile→VPS; solución real: proxy bajo el dominio de la app o VPS en Sudamérica.
-- A producción pasan las migraciones, no la base. No usar `default_transaction_read_only` para congelar.
-- Claves de Flow = sandbox (producción responde «apiKey not found»). Sin tiempo real: mesas y cocina se refrescan cada 20 s.
-- Cuentas `e2e-admin` y `e2e4-admin` desactivadas (las referencian ventas). No escribir IP, dominios ni claves en el repo.
+- `sql-remoto.mjs` sin `--ensayo` aplica en la base real como `postgres`. La salida no marca fallos: comparar esperado/obtenido por prefijo (seguridad tiene 4 esperados descriptivos que no calzan por prefijo pero están bien).
+- El VPS al que nos conectamos es **QA**: ahí están las migraciones 0001–0035 (verificadas el 29/11 por el objeto que crea cada una; la base no tiene tabla de registro). Producción la aplica el DBA con el aviso.
+- `misociopyme-fn` de QA usa `APP_URL` y `FUNCIONES_URL_PUBLICA` a localhost y Flow sandbox: correcto para QA, no copiar a producción.
+- `docs/AVISO_DBA_*` no se suben. No escribir IP, dominios de servidor ni claves en el repo.
+- Nada tiene commit ni push.
 
-Detalle en bitácora: #vps #produccion #funciones #git #netlify
+Detalle en bitácora: #planes #datos #flow #registro #vps

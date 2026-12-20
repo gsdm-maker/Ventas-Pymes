@@ -53,8 +53,8 @@ export function AvisoPlan() {
   const texto = resumenPlan(empresa, estado)
   const accion =
     empresa.plan === 'prueba'
-      ? 'Contacta al administrador de la plataforma para elegir un plan.'
-      : 'Realiza el pago y avísale al administrador de la plataforma para renovarlo.'
+      ? 'Elige un plan y registra tu tarjeta en Configuración → Plan y suscripción.'
+      : 'Renuévalo con cobro automático en Configuración → Plan y suscripción.'
 
   function cerrar() {
     if (empresa) guardarUltimoAviso(empresa.id)

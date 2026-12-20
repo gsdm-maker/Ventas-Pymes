@@ -90,7 +90,8 @@ services:
       - --config
       - /app/deno.json
       - --lock=/app/deno.lock
-      - --allow-env=SUPABASE_URL,SUPABASE_ANON_KEY,SUPABASE_SERVICE_ROLE_KEY,REST_INTERNO,AUTH_INTERNO,PUERTO,APP_URL,APP_URLS_EXTRA,ALLOWED_ORIGIN,FLOW_API_KEY,FLOW_SECRET_KEY,FLOW_API_URL,OPENAI_API_KEY,AI_MODEL,SYNC_SECRET,HOST
-      - --allow-net=0.0.0.0:3012,postgrest:3000,gotrue:9999,api.openai.com:443,sandbox.flow.cl:443
+      - --allow-env=SUPABASE_URL,SUPABASE_ANON_KEY,SUPABASE_SERVICE_ROLE_KEY,REST_INTERNO,AUTH_INTERNO,PUERTO,APP_URL,APP_URLS_EXTRA,ALLOWED_ORIGIN,FLOW_API_KEY,FLOW_SECRET_KEY,FLOW_API_URL,OPENAI_API_KEY,AI_MODEL,SYNC_SECRET,HOST,TURNSTILE_SECRET,RESEND_API_KEY,AVISO_REGISTRO_EMAIL,AVISO_REGISTRO_DESDE,FUNCIONES_URL_PUBLICA
+      # Flow: sandbox en QA y www en producción (lo elige FLOW_API_URL)
+      - --allow-net=0.0.0.0:3012,postgrest:3000,gotrue:9999,api.openai.com:443,sandbox.flow.cl:443,www.flow.cl:443,challenges.cloudflare.com:443,api.resend.com:443
       - --allow-read=/app,/deno-dir
       - /app/main.ts

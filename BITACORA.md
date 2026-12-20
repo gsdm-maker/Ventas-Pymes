@@ -189,3 +189,55 @@ Trampa: storage-api trae `supabase_storage_admin` como valor por defecto en `mig
 Decisión: todo lo propio de un desarrollo lleva su nombre; lo universal (imágenes Docker del proveedor, roles compartidos `anon`/`authenticated`/`service_role`, CloudBeaver, `default`) se queda.
 Motivo: evitar abreviaturas (`msp`) que no identifican el proyecto y que se confunden entre ambientes.
 Trampa: la carpeta va fuera de `/srv/<p>` porque nginx no puede leer ahí (solo root); GoTrue no se toca porque apunta al puerto y al archivo, no a la ruta.
+
+## 2026-11-29 | #registro #seguridad #planes | Registro autónomo desde la landing
+Decisión: prueba de 15 días Socio Pro creada por la función pública `registro`, con captcha Turnstile, tope 3/IP y 2/correo en 24 h, e invitación por correo (la persona define su clave en /restablecer). Asistente limitado al tope del plan básico mientras la prueba autorregistrada no pague.
+Motivo: quitar el paso por WhatsApp sin abrir una puerta para crear cuentas en masa ni gastar OpenAI. La marca va en tabla aparte (`empresas_autoregistro`, solo service_role escribe) y no en una columna de `empresas`, para no tocar `proteger_empresa` y que el admin de empresa no pueda quitársela.
+Trampa: no revelar si el correo existe (misma respuesta). La IP sale de X-Real-IP, que nginx sobrescribe; si se cambia el proxy, revisar que siga así o el tope por IP se puede saltar.
+
+## 2026-11-29 | #landing #registro | Landing rediseñada: el asistente y los reportes como diferencia
+Decisión: la landing compite contra otros POS por el asistente IA integrado y la analítica de venta. La portada dice qué es («El punto de venta que te responde.» + una frase de contexto) y después viene una demo donde el visitante escribe una pregunta y recibe una respuesta de ejemplo. Fondo piedra en vez de crema, terracota solo como acento y la letra Geist, la misma de la app.
+Motivo: un listado de funciones (caja, stock, mesas) es igual al de la competencia. Las respuestas de la demo son fijas y se eligen por palabra clave en el navegador, sin llamar a la IA, para que no haya costo ni abuso.
+Trampa: los botones de los planes siguen yendo a WhatsApp hasta que Flow esté en producción. Para cambiar de plan hay que escribirnos (no hay autoservicio); cancelar sí se hace desde la app.
+
+## 2026-11-29 | #landing | Marketing: vender la IA y el quiebre, no la caja
+Decisión: la landing abre con la predicción de quiebre y el asistente; las funciones de caja van al final como «lo que ya esperas». Orden problema → demo → quiebre → comparación → planes (StoryBrand + posicionamiento de April Dunford frente a «una caja común»).
+Motivo: el POS es commodity; lo único y cierto es la fecha de quiebre (la RPC de reposición proyecta 60 días por día de semana sobre disponible + tránsito) y el asistente con datos propios.
+Trampa: no prometer «analítica avanzada» más allá de eso; la cifra de IHL Group (quiebres > US$1 billón/año) es dato externo citado, no prueba propia. Testimonios solo reales.
+
+## 2026-11-29 | #landing | La portada dice primero que es un punto de venta
+Decisión: la categoría va en el primer pantallazo (titular «La caja que sabe qué se te acaba.», primera frase «Sistema de punto de venta e inventario…», maqueta de la caja junto al chat). Lo innovador va como diferencia dentro de la categoría, no en vez de ella.
+Motivo: los POS que más venden (Shopify POS, Toast, Square, SumUp) nombran la categoría en el titular o el subtítulo; sin eso el visitante no sabe qué es y la IA queda flotando.
+Trampa: no usar «POS» solo; en Chile suele entenderse como la máquina para pagar con tarjeta. Decir «punto de venta» o «caja».
+
+## 2026-11-29 | #registro #landing #planes | Contratar un plan sin pasar por WhatsApp
+Decisión: botón de plan → `/registro?plan=x`; la app guarda el plan en localStorage y, al entrar el admin, AuthGuard lo manda a Configuración → Plan y suscripción con ese nivel marcado (SuscripcionFlow lo consume y lo borra).
+Motivo: se descartó pasar el plan en el `redirectTo` de la invitación: si GoTrue no acepta la URL con parámetros vuelve al SITE_URL y se rompe la creación de contraseña.
+Trampa: si el correo se abre en otro equipo el plan no viaja; se elige igual en Configuración (el registro lo avisa).
+
+## 2026-11-29 | #registro #vps #produccion | Lecciones del despliegue del registro en QA
+Decisión: migraciones en el VPS se aplican con `set role <base>_owner` y terminan con `notify pgrst, 'reload schema'`; cada función nueva se agrega a la regex de nginx.
+Motivo: como `postgres` las tablas quedaban de otro dueño y `_estado_ia` fallaba; sin recargar, PostgREST no veía `registro_permitido` (500 «Error interno»); sin la regex, 404.
+Trampa: `api.misociopyme.cl` apunta a producción, no a QA: QA se prueba por túnel (`qa.local/`). En GoTrue, `http://localhost:5173` sin `/**` no acepta rutas y redirige al sitio.
+Trampa: en AuthGuard no decidir con `profile` nulo: al iniciar sesión la sesión llega antes que el perfil.
+
+## 2026-11-29 | #registro #plan | Plan elegido guardado en la cuenta, no solo en el navegador
+Decisión: la función `registro` pone `plan_elegido` en los metadatos de la invitación de GoTrue; al primer ingreso la app lo copia a localStorage y lo borra de la cuenta.
+Motivo: con solo localStorage, quien abre el correo en otro equipo (p. ej. el celular) llegaba al inicio sin su plan. Se descartó una columna en `empresas_autoregistro`: pedía cambiar la migración 0032 y una política RLS para leerla.
+Trampa: en QA local, mandar `X-Real-IP` falso desde el proxy de Vite hace que Cloudflare rechace el captcha real (no calza con la IP del navegador).
+
+## 2026-11-29 | #planes #flow | Cambio de plan en autoservicio
+Decisión: Flow cobra el plan nuevo desde el próximo cobro (`changePlan` con `startDateOfNewPlan`); la base decide cuándo rige: una subida al tiro, una bajada o cambio de período cuando llega pagado el primer cobro del período nuevo. Solo se anula una bajada.
+Motivo: el prorrateo inmediato de Flow no está documentado y falla con un cobro pendiente («pending invoice»). Subir y cancelar devuelve al nivel pagado, para que no salga gratis.
+Trampa: `reconciliarPrecio` no debe tocar una suscripción con `nivel_siguiente` (pisaría el plan programado en Flow). Socio queda solo tienda (sin bodega, mesas ni cocina) para empujar a Pro/Pro Max.
+Trampa: la fecha del plan nuevo sale de `period_end` de la suscripción (no de `next_invoice_date`): en sandbox la otra fecha hacía fallar `changePlan`. El día de cobro puede correrse un día.
+
+## 2026-11-29 | #planes #flow | Retención al cancelar y reactivación
+Decisión: cancelar en 3 pasos (motivo obligatorio → oferta 30 % por 2 cobros + lo que pierde → escribir CANCELAR). La oferta es una vez por empresa y solo plan mensual (índice único en `bajas_flow`). Reactivar = suscripción nueva en Flow para el mismo cliente con `subscription_start` = fin del período pagado; la base pasa a seguir esa.
+Motivo: en Flow no existe `/subscription/reactivate`, y `addCoupon` falla en una suscripción ya cancelada («no charges to create»): el cupón se aplica antes de cancelar, nunca después. Sin reactivación, el admin con cancelación programada quedaba sin ninguna acción en la pantalla.
+Trampa: si la base rechaza la reactivación, la función cancela al tiro la suscripción nueva para que no cobre doble. El cupón se crea uno por empresa (no se reutiliza un id fijo, que cambia entre sandbox y producción).
+
+## 2026-11-29 | #planes #datos #privacidad | Exportación CSV 30 días y conservación 12 meses
+Decisión: el admin de la empresa descarga sus datos en CSV mientras el plan esté vigente y hasta 30 días después del bloqueo; se guardan 12 meses y después el admin general puede borrarlos. El admin general exporta sin plazo (migración asistida).
+Motivo: descargar los datos propios es gratis (es lo que corresponde y evita reclamos); lo que se cobra es la migración asistida. Hay que dejar la retención escrita en los términos del servicio.
+Trampa: el borrado conserva la fila de la empresa a propósito: borrarla arrastra en cascada cobros_flow y suscripciones_flow (respaldo contable). Las tablas con RESTRICT obligan a borrar en orden; las cuentas se eliminan de Auth desde admin-users, no desde SQL.
