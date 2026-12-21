@@ -41,3 +41,7 @@ verify_jwt = true
 # Flow llama sin sesión (retorno de tarjeta y avisos de cobro): la función valida cada acción
 [functions.suscripcion]
 verify_jwt = false
+
+# Sin sesión: la persona llega desde el enlace del correo; la función valida la firma
+[functions.verificar-correo]
+verify_jwt = false

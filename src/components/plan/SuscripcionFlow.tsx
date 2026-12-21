@@ -17,6 +17,7 @@ import { Badge, type Tone } from '@/components/ui/Badge'
 import { Select } from '@/components/ui/Input'
 import { useToast } from '@/components/ui/Toast'
 import { useConfirm } from '@/components/ui/confirm'
+import { correoSinVerificar, reenviarVerificacion } from '@/core/data/cuenta'
 import { formatCLP, formatFecha } from '@/lib/format'
 import { NOMBRE_NIVEL, olvidarPlanElegido, planElegido } from '@/core/auth/planElegido'
 import type { CobroFlow, EstadoSuscripcion, NivelPlanConfig, SuscripcionFlow as Suscripcion } from '@/core/types'
@@ -57,6 +58,21 @@ export function SuscripcionFlow({ empresaId }: { empresaId?: string }) {
   // Retención (0034): fecha en que aceptó la oferta, o null si sigue disponible
   const [ofertaUsada, setOfertaUsada] = useState<string | null>(null)
   const [cancelando, setCancelando] = useState(false)
+  // Cuenta autorregistrada con el correo sin confirmar: puede probar, pero no contratar
+  const [sinVerificar, setSinVerificar] = useState(false)
+  const [reenviando, setReenviando] = useState(false)
+
+  useEffect(() => {
+    void correoSinVerificar().then(setSinVerificar)
+  }, [])
+
+  async function reenviar() {
+    setReenviando(true)
+    const err = await reenviarVerificacion()
+    setReenviando(false)
+    if (err) toast(err, 'error')
+    else toast('Te enviamos un correo para confirmar tu cuenta.')
+  }
 
   const cargar = useCallback(async () => {
     if (!id) return
@@ -206,6 +222,14 @@ export function SuscripcionFlow({ empresaId }: { empresaId?: string }) {
 
   return (
     <div className="space-y-3 border-t border-border pt-3">
+      {sinVerificar && (
+        <div className="rounded-xl border border-warning/40 bg-warning-soft px-4 py-3 text-sm text-warning">
+          <p>Confirma tu correo para poder activar un plan. Te enviamos un enlace al registrarte.</p>
+          <Button type="button" variant="secondary" size="sm" className="mt-2" disabled={reenviando} onClick={reenviar}>
+            {reenviando ? 'Enviando…' : 'Reenviar correo'}
+          </Button>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <CreditCard size={16} className="text-fg-muted" />
         <span className="text-sm font-medium text-fg">Cobro automático</span>

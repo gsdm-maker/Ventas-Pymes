@@ -241,3 +241,18 @@ Trampa: si la base rechaza la reactivación, la función cancela al tiro la susc
 Decisión: el admin de la empresa descarga sus datos en CSV mientras el plan esté vigente y hasta 30 días después del bloqueo; se guardan 12 meses y después el admin general puede borrarlos. El admin general exporta sin plazo (migración asistida).
 Motivo: descargar los datos propios es gratis (es lo que corresponde y evita reclamos); lo que se cobra es la migración asistida. Hay que dejar la retención escrita en los términos del servicio.
 Trampa: el borrado conserva la fila de la empresa a propósito: borrarla arrastra en cascada cobros_flow y suscripciones_flow (respaldo contable). Las tablas con RESTRICT obligan a borrar en orden; las cuentas se eliminan de Auth desde admin-users, no desde SQL.
+
+## 2026-12-20 | #qas #flow #vps | Dejar la mejora de planes funcionando en QAS
+Decisión: QAS se sirve desde el stack `misociopyme_qa-*`; el stack viejo `misociopyme-*` no recibe tráfico de `api-qa`. Prueba de tarjeta con Flow omitida.
+Motivo: el sandbox de Flow redirige a `web.flow.cl` (probado desde el servidor y el PC, con firma válida); no es falla nuestra. No se apuntó a `www.flow.cl/api` porque cobraría de verdad.
+Trampa: la copia de QAS nació con marcadores de ~6 caracteres en los secretos (JWT, SMTP, Turnstile, SYNC): revisar uno a uno. Tras migrar, recargar PostgREST (`pg_notify('pgrst','reload schema')`). El service worker sirve la CSP vieja: probar en incógnito. La CLI de Netlify del proyecto está enlazada a producción: no usar `env:set` ahí.
+
+## 2026-12-20 | #registro #seguridad | Registro con clave y correo verificado después
+Decisión: la clave se pide en el formulario, `createUser` con `email_confirm: true` y `app_metadata.email_verificado=false`; se entra al tiro. El correo se confirma con enlace HMAC sin estado (sin tabla) y `suscripcion` bloquea contratar/cambiar/reactivar hasta confirmar.
+Motivo: el enlace de «definir clave» cortaba el flujo plan→cuenta→pago. Se descartó dejar el correo sin verificar (permitiría contratar con correos ajenos).
+Trampa: un correo ya registrado no se revela; la función responde igual y el login falla. Cuentas antiguas no tienen el campo (undefined) y se tratan como verificadas.
+
+## 2026-12-20 | #registro #seguridad | Pre-registro de correo ajeno (hallazgo del security-review)
+Decisión: si alguien se registra con un correo cuya cuenta nunca se confirmó, se envía al titular un enlace «Liberar mi correo» (firmado, requiere un clic) que borra esa cuenta y su empresa; luego se registra con su propia clave.
+Motivo: la cuenta usable con clave elegida permitía a un tercero quedarse con el correo ajeno. Se descartó revocar sesiones (no hay API por id de usuario y la clave del tercero seguía valiendo) y reemplazar la clave sin prueba de correo (otro tercero podría robar cuentas sin confirmar).
+Trampa: confirmar el correo desde un enlace recibido por error deja verificada la cuenta del tercero; el correo avisa «si no creaste una cuenta, ignora».

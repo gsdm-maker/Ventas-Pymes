@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, Navigate } from 'react-router-dom'
-import { MailCheck, Store } from 'lucide-react'
+import { Store } from 'lucide-react'
 import { useAuth } from '@/core/auth/AuthProvider'
 import { Button } from '@/components/ui/Button'
 import { Field, Input, Select } from '@/components/ui/Input'
@@ -36,27 +36,27 @@ function cargarTurnstile(): Promise<Turnstile> {
 
 /**
  * Prueba gratis sin pasar por WhatsApp. Llega desde el botón de la landing.
- * La función `registro` crea la empresa y envía un correo para definir la contraseña
- * (pantalla Restablecer).
+ * La función `registro` crea la empresa y la cuenta con la clave del formulario; la app inicia
+ * sesión al tiro. El correo se confirma después (enlace en el correo, pantalla VerificarCorreo).
  */
 export function Registro() {
-  const { session, listo } = useAuth()
+  const { session, listo, iniciarSesion } = useAuth()
   const [negocio, setNegocio] = useState('')
   const [rubro, setRubro] = useState<Rubro>('retail')
   const [nombre, setNombre] = useState('')
   const [email, setEmail] = useState('')
+  const [clave, setClave] = useState('')
   const [telefono, setTelefono] = useState('')
   const [acepta, setAcepta] = useState(false)
   const [captcha, setCaptcha] = useState('')
   const [error, setError] = useState('')
   const [cargando, setCargando] = useState(false)
-  const [enviado, setEnviado] = useState(false)
   const [plan] = useState(planElegido)
   const cajaCaptcha = useRef<HTMLDivElement>(null)
   const idCaptcha = useRef<string>()
 
   useEffect(() => {
-    if (!SITE_KEY || enviado) return
+    if (!SITE_KEY) return
     let vivo = true
     cargarTurnstile()
       .then((t) => {
@@ -75,7 +75,7 @@ export function Registro() {
       if (idCaptcha.current) window.turnstile?.remove(idCaptcha.current)
       idCaptcha.current = undefined
     }
-  }, [enviado])
+  }, [])
 
   if (listo && session) return <Navigate to="/" replace />
 
@@ -83,45 +83,38 @@ export function Registro() {
     e.preventDefault()
     setError('')
     if (!acepta) return setError('Debes aceptar la política de privacidad')
+    if (clave.length < 8) return setError('La contraseña debe tener al menos 8 caracteres')
     if (!captcha) return setError('Completa la verificación')
     setCargando(true)
-    const err = await registrarNegocio({ negocio, rubro, nombre, email, telefono, acepta, captcha, plan })
-    setCargando(false)
+    const err = await registrarNegocio({ negocio, rubro, nombre, email, telefono, acepta, captcha, clave, plan })
     if (err) {
+      setCargando(false)
       setError(err)
       // Cada token sirve una sola vez
       setCaptcha('')
       window.turnstile?.reset(idCaptcha.current)
       return
     }
-    setEnviado(true)
+    // La cuenta ya existe con esa clave: se entra al tiro (AuthGuard abre el plan elegido)
+    try {
+      await iniciarSesion(email.trim().toLowerCase(), clave)
+    } catch {
+      // Correo que ya tenía cuenta: la función no lo revela y no crea nada
+      setError('No pudimos entrar con esos datos. Si ya tienes cuenta, inicia sesión. Si ese correo tenía una cuenta sin confirmar, te enviamos un correo para liberarlo.')
+      setCaptcha('')
+      window.turnstile?.reset(idCaptcha.current)
+    }
+    setCargando(false)
   }
 
   return (
     <div className="grid min-h-screen place-items-center bg-shell p-6">
       <div className="w-full max-w-sm">
         <span className="mx-auto mb-4 grid size-12 place-items-center rounded-2xl bg-accent-soft text-accent">
-          {enviado ? <MailCheck size={22} /> : <Store size={22} />}
+          <Store size={22} />
         </span>
 
-        {enviado ? (
-          <>
-            <h1 className="text-center text-xl font-semibold text-fg">Revisa tu correo</h1>
-            <p className="mt-2 text-center text-sm text-fg-muted">
-              Te enviamos un enlace a <strong className="text-fg">{email.trim().toLowerCase()}</strong> para
-              crear tu contraseña y entrar. Si no llega en unos minutos, revisa la carpeta de spam.
-            </p>
-            {plan && (
-              <p className="mt-2 text-center text-sm text-fg-muted">
-                Al entrar te llevamos directo a activar {NOMBRE_NIVEL[plan]}, desde este u otro equipo.
-              </p>
-            )}
-            <Link to="/login" className="mt-6 block text-center text-sm text-accent hover:underline">
-              Ir a iniciar sesión
-            </Link>
-          </>
-        ) : (
-          <>
+        <>
             {plan ? (
               <>
                 <h1 className="text-center text-xl font-semibold text-fg">Crea tu cuenta</h1>
@@ -168,6 +161,17 @@ export function Registro() {
                   required
                 />
               </Field>
+              <Field label="Contraseña" hint="Mínimo 8 caracteres. Con ella entras al tiro." required>
+                <Input
+                  type="password"
+                  autoComplete="new-password"
+                  value={clave}
+                  onChange={(e) => setClave(e.target.value)}
+                  minLength={8}
+                  maxLength={72}
+                  required
+                />
+              </Field>
               <Field label="Teléfono" hint="Opcional, por si necesitas ayuda">
                 <Input
                   type="tel"
@@ -200,15 +204,14 @@ export function Registro() {
               {error && <p className="rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger">{error}</p>}
 
               <Button type="submit" block size="lg" disabled={cargando || !SITE_KEY}>
-                {cargando ? 'Creando tu cuenta…' : 'Empezar prueba gratis'}
+                {cargando ? 'Creando tu cuenta…' : plan ? 'Crear cuenta y continuar' : 'Empezar prueba gratis'}
               </Button>
             </form>
 
             <Link to="/login" className="mt-4 block text-center text-xs text-accent hover:underline">
               Ya tengo cuenta
             </Link>
-          </>
-        )}
+        </>
       </div>
     </div>
   )
