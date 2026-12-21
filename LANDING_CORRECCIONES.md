@@ -6,6 +6,8 @@
 
 Sirve para corregir la página actual o rehacerla desde cero. Los textos entre comillas (bloques `>`) son el texto final; las viñetas son notas para quien diseña.
 
+> **Actualización 20-12-2026:** esta guía quedó superada por el rediseño (rama `rediseno-2026-11-29` del repo de la landing). Cambios vigentes: el CTA principal lleva al registro autónomo (`/registro?plan=s|m|l`), no a WhatsApp; hay una franja de **asesoría gratis** sobre la portada (WhatsApp); los precios y el orden de secciones son los de `index.astro`. Para apuntar la landing a QAS se define `PUBLIC_APP_URL` en el build.
+
 ---
 
 ## 0. Estructura de la página

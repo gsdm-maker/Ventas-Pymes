@@ -2,16 +2,19 @@
 // Mi Socio Pyme · Edge Function `registro` (pública)
 // Prueba gratis sin pasar por WhatsApp: crea la empresa (prueba 15 días, nivel
 // Socio Pro, asistente con tope reducido por 0032) y envía al contacto una
-// invitación de GoTrue para que defina su propia contraseña. Si eligió un plan en la
-// landing, va en el metadato `plan_elegido` de la cuenta y la app lo abre al entrar.
+// la cuenta con la clave que la persona eligió en el mismo formulario, para que entre al
+// tiro (la app inicia sesión con esa clave). El correo se verifica después: la cuenta nace con
+// app_metadata.email_verificado=false y un enlace firmado enviado por correo lo pone en true
+// (función `verificar-correo`). Sin verificar puede probar, pero no contratar un plan
+// (`suscripcion`). Si eligió un plan en la landing, va en el metadato `plan_elegido`.
 //
 // Seguridad (endpoint sin sesión que crea cuentas):
 //   - Captcha Cloudflare Turnstile obligatorio (TURNSTILE_SECRET). Sin secreto, no registra.
 //   - Tope en la base (registro_permitido): 3 por IP y 2 por correo cada 24 h. La IP
 //     llega en X-Real-IP, que nginx sobrescribe; se guarda solo su huella HMAC.
 //   - No revela si un correo ya existe: responde lo mismo y no crea nada.
-//   - No entrega claves: la cuenta solo se activa desde el enlace del correo, lo que
-//     además prueba que el correo es de quien se registra.
+//   - Quien se registra con un correo ajeno no puede pagar ni contratar: eso exige el
+//     enlace del correo (verificar-correo), que firma HMAC con la clave de servicio.
 //   - CORS limitado a la app (APP_URL / APP_URLS_EXTRA).
 // Aviso al dueño por Resend (RESEND_API_KEY, AVISO_REGISTRO_EMAIL); si falla, el
 // registro sigue y queda en admin_auditoria.
@@ -25,6 +28,7 @@ const ORIGENES = [APP_URL, ...(Deno.env.get('APP_URLS_EXTRA') ?? '').split(',').
 const TURNSTILE_SECRET = Deno.env.get('TURNSTILE_SECRET') ?? ''
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') ?? ''
 const AVISO_EMAIL = Deno.env.get('AVISO_REGISTRO_EMAIL') ?? ''
+const ENLACE_DIAS = 7
 const AVISO_DESDE = Deno.env.get('AVISO_REGISTRO_DESDE') ?? 'Mi Socio Pyme <no-responder@misociopyme.cl>'
 
 const DIAS_PRUEBA = 15
@@ -39,7 +43,7 @@ const MODULOS = [
   'bodega', 'movimientos', 'reportes', 'usuarios', 'configuracion'
 ]
 // Misma respuesta exista o no el correo
-const RESPUESTA_OK = { ok: true, mensaje: 'Te enviamos un correo para activar tu cuenta.' }
+const RESPUESTA_OK = { ok: true, mensaje: 'Cuenta creada.' }
 
 function cors(req: Request): Record<string, string> {
   const origen = (req.headers.get('Origin') ?? '').replace(/\/$/, '')
@@ -92,6 +96,54 @@ async function captchaValido(token: string, ip: string): Promise<boolean> {
   }
 }
 
+/** Firma del enlace de verificación. Espejo de verificar-correo. */
+async function firmar(userId: string, email: string, vence: number): Promise<string> {
+  return huella(`verif:${userId}:${email}:${vence}`)
+}
+
+async function enviarVerificacion(userId: string, email: string, nombre: string): Promise<void> {
+  if (!RESEND_API_KEY) return
+  const vence = Math.floor(Date.now() / 1000) + ENLACE_DIAS * 86400
+  const firma = await firmar(userId, email, vence)
+  const url = `${APP_URL}/verificar-correo?u=${encodeURIComponent(userId)}&e=${vence}&f=${firma}`
+  try {
+    await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        from: AVISO_DESDE,
+        to: [email],
+        subject: 'Confirma tu correo en Mi Socio Pyme',
+        html: `<p>Hola ${escaparHtml(nombre)},</p><p>Confirma tu correo para poder activar tu plan cuando termine la prueba:</p><p><a href="${url}">Confirmar mi correo</a></p><p>El enlace dura ${ENLACE_DIAS} días. Si no creaste una cuenta, ignora este mensaje.</p>`
+      })
+    })
+  } catch {
+    console.error('registro: no se pudo enviar la verificación')
+  }
+}
+
+/** Correo al titular de un correo con cuenta sin confirmar: enlace para liberarlo. */
+async function enviarReclamo(userId: string, email: string): Promise<void> {
+  if (!RESEND_API_KEY) return
+  const vence = Math.floor(Date.now() / 1000) + ENLACE_DIAS * 86400
+  const firma = await huella(`reclamo:${userId}:${email}:${vence}`)
+  const url = `${APP_URL}/verificar-correo?a=liberar&u=${encodeURIComponent(userId)}&e=${vence}&f=${firma}`
+  try {
+    await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        from: AVISO_DESDE,
+        to: [email],
+        subject: 'Alguien usó tu correo en Mi Socio Pyme',
+        html: `<p>Alguien intentó registrarse con este correo, que ya tiene una cuenta sin confirmar.</p><p>Si fuiste tú y quieres empezar de nuevo, libera el correo y vuelve a registrarte: <a href="${url}">Liberar mi correo</a></p><p>Si esa cuenta la creaste tú y quieres conservarla, ignora este mensaje. El enlace dura ${ENLACE_DIAS} días.</p>`
+      })
+    })
+  } catch {
+    console.error('registro: no se pudo enviar el aviso de reclamo')
+  }
+}
+
 const escaparHtml = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 
@@ -137,6 +189,7 @@ Deno.serve(async (req) => {
   const nombre = texto(payload.nombre, 120)
   const email = texto(payload.email, 254).toLowerCase()
   const telefono = telefonoValido(texto(payload.telefono, 30))
+  const clave = typeof payload.clave === 'string' ? payload.clave : ''
   const ip = (req.headers.get('X-Real-IP') ?? '').trim()
   // Plan elegido en la landing: solo se guarda en la cuenta para preseleccionarlo al entrar
   const planElegido = NIVELES_PLAN.includes(String(payload.plan)) ? String(payload.plan) : null
@@ -146,6 +199,7 @@ Deno.serve(async (req) => {
   if (nombre.length < 2) return json({ error: 'Escribe tu nombre' }, 400)
   if (!esEmailValido(email)) return json({ error: 'Correo inválido' }, 400)
   if (telefono === null) return json({ error: 'Teléfono inválido' }, 400)
+  if (clave.length < 8 || clave.length > 72) return json({ error: 'La contraseña debe tener entre 8 y 72 caracteres' }, 400)
   if (payload.acepta !== true) return json({ error: 'Debes aceptar la política de privacidad' }, 400)
 
   if (!(await captchaValido(String(payload.captcha ?? ''), ip))) {
@@ -165,7 +219,14 @@ Deno.serve(async (req) => {
 
   // Correo ya registrado: misma respuesta, sin crear nada (no se revela si existe)
   const { data: existente } = await admin.from('profiles').select('id').eq('email', email).maybeSingle()
-  if (existente) return json(RESPUESTA_OK)
+  if (existente) {
+    // Si esa cuenta nunca confirmó el correo, pudo crearla un tercero con una clave que solo él
+    // conoce (pre-registro). Se avisa al titular del correo, que puede liberarlo (borra esa cuenta
+    // sin confirmar). Solo quien recibe el correo puede hacerlo; a quien llama no se le revela nada.
+    const { data: u } = await admin.auth.admin.getUserById(existente.id)
+    if (u?.user?.app_metadata?.email_verificado === false) await enviarReclamo(existente.id, email)
+    return json(RESPUESTA_OK)
+  }
 
   const modulos = MODULOS.filter((m) => rubro !== 'retail' || (m !== 'mesas' && m !== 'cocina'))
   const { data: empresa, error: empErr } = await admin
@@ -176,6 +237,7 @@ Deno.serve(async (req) => {
   if (empErr) throw empErr
 
   const deshacer = () => admin.from('empresas').delete().eq('id', empresa.id)
+  let usuarioId = ''
 
   try {
     const { error: planErr } = await admin.rpc('cambiar_plan_empresa', {
@@ -191,16 +253,20 @@ Deno.serve(async (req) => {
     })
     if (marcaErr) throw marcaErr
 
-    const { data: invitado, error: invErr } = await admin.auth.admin.inviteUserByEmail(email, {
-      redirectTo: `${APP_URL}/restablecer`,
-      data: { nombre, must_change_password: false, ...(planElegido ? { plan_elegido: planElegido } : {}) }
+    const { data: invitado, error: invErr } = await admin.auth.admin.createUser({
+      email,
+      password: clave,
+      email_confirm: true,
+      app_metadata: { email_verificado: false },
+      user_metadata: { nombre, must_change_password: false, ...(planElegido ? { plan_elegido: planElegido } : {}) }
     })
     if (invErr || !invitado.user) {
       await deshacer()
       // Carrera con otro registro del mismo correo: misma respuesta
       if (invErr && /already|registered|exists/i.test(invErr.message)) return json(RESPUESTA_OK)
-      throw invErr ?? new Error('No se pudo invitar')
+      throw invErr ?? new Error('No se pudo crear la cuenta')
     }
+    usuarioId = invitado.user.id
 
     const { error: profErr } = await admin
       .from('profiles')
@@ -223,6 +289,7 @@ Deno.serve(async (req) => {
     empresa_id: empresa.id,
     detalle: { nombre: negocio, tipo_negocio: rubro, admin_email: email, plan: 'prueba', prueba_dias: DIAS_PRUEBA, nivel: NIVEL_PRUEBA, plan_elegido: planElegido }
   })
+  await enviarVerificacion(usuarioId, email, nombre)
   await avisarAlDueno({ Negocio: negocio, Rubro: rubro, Contacto: nombre, Correo: email, 'Teléfono': telefono })
 
   return json(RESPUESTA_OK)

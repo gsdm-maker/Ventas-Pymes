@@ -222,12 +222,17 @@ async function perfilAdmin(req: Request, empresaPedida: string | undefined) {
   const empresa = p.es_owner ? empresaPedida : p.empresa_id
   if (!empresa) return { error: 'Indica la empresa', status: 400 }
   if (!p.es_owner && p.role !== 'admin') return { error: 'Solo el administrador de la empresa puede gestionar la suscripción', status: 403 }
-  return { perfil: p, empresa: empresa as string }
+  // Cuentas autorregistradas: sin confirmar el correo no se contrata ni se cambia de plan
+  const verificado = u.user.app_metadata?.email_verificado !== false
+  return { perfil: p, empresa: empresa as string, verificado }
 }
+
+const SIN_VERIFICAR = 'Confirma tu correo antes de activar un plan. Te enviamos un enlace; también puedes pedir otro desde la app.'
 
 async function contratar(req: Request, b: any): Promise<Response> {
   const a = await perfilAdmin(req, b.empresa_id)
   if ('error' in a) return json(req, { error: a.error }, a.status)
+  if (!a.verificado) return json(req, { error: SIN_VERIFICAR, codigo: 'correo_sin_verificar' }, 403)
   if (!NIVELES.includes(b.nivel) || !PERIODOS.includes(b.periodo)) return json(req, { error: 'Plan o período inválido' }, 400)
 
   const { data: prep, error } = await admin.rpc('flow_preparar_suscripcion', {
@@ -323,6 +328,7 @@ async function aceptarOferta(req: Request, b: any): Promise<Response> {
 async function reactivar(req: Request, b: any): Promise<Response> {
   const a = await perfilAdmin(req, b.empresa_id)
   if ('error' in a) return json(req, { error: a.error }, a.status)
+  if (!a.verificado) return json(req, { error: SIN_VERIFICAR, codigo: 'correo_sin_verificar' }, 403)
   if (!NIVELES.includes(b.nivel) || !PERIODOS.includes(b.periodo)) return json(req, { error: 'Plan o período inválido' }, 400)
 
   const { data: prep, error } = await admin.rpc('flow_preparar_reactivacion', {
@@ -366,6 +372,7 @@ async function reactivar(req: Request, b: any): Promise<Response> {
 async function cambiarPlan(req: Request, b: any): Promise<Response> {
   const a = await perfilAdmin(req, b.empresa_id)
   if ('error' in a) return json(req, { error: a.error }, a.status)
+  if (!a.verificado) return json(req, { error: SIN_VERIFICAR, codigo: 'correo_sin_verificar' }, 403)
   if (!NIVELES.includes(b.nivel) || !PERIODOS.includes(b.periodo)) return json(req, { error: 'Plan o período inválido' }, 400)
 
   const { data: prep, error } = await admin.rpc('flow_preparar_cambio', {

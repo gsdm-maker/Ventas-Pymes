@@ -5,6 +5,7 @@ import { Login } from '@/pages/Login'
 import { CambiarClave } from '@/pages/CambiarClave'
 import { Restablecer } from '@/pages/Restablecer'
 import { Registro } from '@/pages/Registro'
+import { VerificarCorreo } from '@/pages/VerificarCorreo'
 import { recordarPlanDeLaUrl } from '@/core/auth/planElegido'
 
 // Botón de plan de la landing: /registro?plan=m (o /login?plan=m). Se recuerda antes de cualquier redirección.
@@ -50,6 +51,7 @@ export default function App() {
       <Route path="/cambiar-clave" element={<CambiarClave />} />
       <Route path="/restablecer" element={<Restablecer />} />
       <Route path="/registro" element={<Registro />} />
+      <Route path="/verificar-correo" element={<VerificarCorreo />} />
 
       <Route element={<AuthGuard />}>
         <Route index element={<ModuloGuard cap="modulos.dashboard"><Dashboard /></ModuloGuard>} />
